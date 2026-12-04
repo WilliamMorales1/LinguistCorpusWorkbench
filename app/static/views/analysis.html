@@ -1,0 +1,71 @@
+<!-- ================= 4. ANALYSIS ================= -->
+<section data-view="analysis" class="space-y-4 hidden">
+  <div id="an-empty" class="panel">
+    No tokens yet. <a class="underline" href="#run">Run the model</a> first.
+  </div>
+  <div id="an-main" class="space-y-4 hidden">
+    <div class="panel flex flex-wrap items-center gap-3">
+      <h2 class="text-[15px] font-semibold">Step 4: Analysis</h2>
+      <span id="an-info" class="text-xs muted"></span>
+      <a id="an-csv" class="btn-2" download>Download tokens CSV</a>
+      <button id="an-demo" class="btn-2 hidden" type="button">
+        Show demo results
+      </button>
+    </div>
+
+    <div class="panel space-y-3">
+      <label class="block">
+        <span class="lbl">Chart or table</span>
+        <select id="a-kinds"></select>
+      </label>
+      <div id="a-params" class="flex flex-wrap gap-x-5 gap-y-2 items-end"></div>
+      <details id="a-opts" class="panel">
+        <summary class="text-xs">
+          <span class="muted">Options for every analysis:</span>
+          <span id="a-opts-sum"></span>
+        </summary>
+        <div class="space-y-3 mt-2">
+          <div
+            id="a-shared-fields"
+            class="flex flex-wrap gap-x-5 gap-y-2 items-end"
+          >
+            <label id="a-outcome-field"
+              ><span id="a-outcome-label" class="lbl"></span
+              ><select id="a-outcome"></select
+            ></label>
+            <label
+              ><span id="a-denom-label" class="lbl"></span
+              ><select id="a-denom"></select
+            ></label>
+          </div>
+          <div>
+            <span class="lbl">Filters</span>
+            <div id="a-filters" class="space-y-1"></div>
+            <button id="a-addfilter" class="btn-2 mt-1" type="button">
+              Add filter
+            </button>
+          </div>
+          <div>
+            <span class="lbl">New columns</span>
+            <div id="a-derive" class="space-y-1"></div>
+            <div class="flex gap-2 mt-1">
+              <button id="a-addbin" class="btn-2" type="button">
+                Add ranges</button
+              ><button id="a-addrecode" class="btn-2" type="button">
+                Add renamed values
+              </button>
+            </div>
+          </div>
+        </div>
+      </details>
+      <div class="flex gap-3 items-center">
+        <button id="a-run" class="btn-1" type="button">Run analysis</button
+        ><span id="a-status" class="text-xs muted"></span>
+        <button id="a-clear" class="btn-2 ml-auto" type="button">
+          Clear results
+        </button>
+      </div>
+    </div>
+    <div id="a-results" class="space-y-4"></div>
+  </div>
+</section>

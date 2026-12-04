@@ -1,0 +1,11 @@
+{
+  "language": "es",
+  "parser": { "pos": false, "depparse": false },
+  "paragraphs": "line",
+  "variants": {
+    "source": "model",
+    "model": "spanish-intensifier-tagger",
+    "labels": ["INT"]
+  },
+  "metadata": { "file": "speakers.csv", "key": "Speaker" }
+}

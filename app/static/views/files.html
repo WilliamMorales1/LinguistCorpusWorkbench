@@ -1,0 +1,92 @@
+<!-- ================= 1. FILES ================= -->
+<section data-view="files" class="space-y-4 hidden">
+  <div class="panel space-y-3">
+    <div class="flex flex-wrap items-center gap-3">
+      <h2 class="text-[15px] font-semibold">Step 1: Files</h2>
+      <span id="files-status" class="text-xs muted"></span>
+    </div>
+    <p class="hint">
+      Upload cleaned texts. Formats include TXT, DOCX, PDF, HTML, EAF, TextGrid,
+      CHA, SRT, CoNLL-U, and TEI.
+    </p>
+    <label id="drop" class="drop fz" for="file-input">
+      <span class="fz-n">Drop files or click to browse</span>
+    </label>
+    <input id="file-input" type="file" multiple class="hidden" />
+    <div class="flex flex-wrap gap-2 items-center">
+      <button id="folder-btn" class="btn-2" type="button">Pick a folder</button
+      ><input
+        id="folder-input"
+        type="file"
+        webkitdirectory
+        multiple
+        class="hidden"
+      />
+      <button id="files-clear" class="btn-2" type="button">
+        Remove all files
+      </button>
+    </div>
+    <div id="files-out" class="out space-y-2"></div>
+  </div>
+  <div id="files-settings" class="panel space-y-3">
+    <fieldset>
+      <legend>Language</legend>
+      <div>
+        <label for="c-language" class="lbl">Parser language</label>
+        <select id="c-language"></select>
+        <span id="lang-status" class="hint"></span>
+      </div>
+      <details class="mt-2">
+        <summary class="text-xs muted">More options</summary>
+        <div class="flex flex-wrap gap-5 items-end mt-2">
+          <div>
+            <span class="lbl">Add a language</span
+            ><input
+              id="lang-code"
+              type="text"
+              size="18"
+              list="lang-list"
+              placeholder="type a name or code"
+            /><datalist id="lang-list"></datalist>
+            <button id="lang-add" class="btn-2" type="button">
+              Download parser
+            </button>
+          </div>
+          <div>
+            <span class="lbl">Line breaks in text files</span
+            ><select id="c-paragraphs">
+              <option value="auto">guess from the files</option>
+              <option value="line">one turn or paragraph per line</option>
+              <option value="blank">paragraphs separated by blank lines</option>
+            </select>
+          </div>
+          <label class="hint">
+            <input id="c-speaker-prefix" type="checkbox" />
+            Extract speaker names from <code>Speaker: text</code> lines
+          </label>
+        </div>
+      </details>
+    </fieldset>
+    <fieldset>
+      <legend>Speaker or document information</legend>
+      <p class="hint">
+        Upload a CSV or XLSX with one row per document. Columns become analysis
+        factors.
+      </p>
+      <div class="flex flex-wrap gap-5 items-end">
+        <label
+          ><span class="lbl">Speaker or document sheet</span
+          ><select id="c-meta"></select
+        ></label>
+        <label
+          ><span class="lbl">Column with document ids</span
+          ><select id="c-key"></select
+        ></label>
+        <span id="c-keyinfo" class="hint"></span>
+      </div>
+    </fieldset>
+  </div>
+  <div class="flex justify-end">
+    <a class="btn-1" href="#find">Next: What to find</a>
+  </div>
+</section>

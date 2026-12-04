@@ -1,0 +1,83 @@
+<!-- ================= MODELS ================= -->
+<section data-view="models" class="space-y-4 hidden">
+  <div id="models-panel" class="panel space-y-4">
+    <h2 class="text-[15px] font-semibold">Models</h2>
+    <div id="models-out" class="out"></div>
+    <div class="grid md:grid-cols-2 gap-4">
+      <form id="upload-form" class="panel space-y-2">
+        <h3 class="font-semibold">Upload a trained model</h3>
+        <p class="hint">
+          Use the model ZIP from the notebook or zip a folder with the config,
+          weights, and tokenizer.
+        </p>
+        <input
+          id="up-file"
+          type="file"
+          accept=".zip"
+          required
+          class="block text-xs"
+        />
+        <label class="block text-xs"
+          >Name (optional)<input
+            id="up-name"
+            type="text"
+            class="block w-full mt-1"
+            placeholder="my-tagger"
+        /></label>
+        <div class="flex gap-2 items-center">
+          <button class="btn-1" type="submit">Upload</button
+          ><span id="up-status" class="text-xs"></span>
+        </div>
+      </form>
+      <form id="hf-form" class="panel space-y-2">
+        <h3 class="font-semibold">Import from Hugging Face</h3>
+        <p class="hint">Use a token-classification model.</p>
+        <label class="block text-xs"
+          >Repo id<input
+            id="hf-repo"
+            type="text"
+            required
+            class="block w-full mt-1"
+            placeholder="user/model"
+        /></label>
+        <label class="block text-xs"
+          >Name (optional)<input
+            id="hf-name"
+            type="text"
+            class="block w-full mt-1"
+        /></label>
+        <div class="flex gap-2 items-center">
+          <button class="btn-1" type="submit">Import</button
+          ><button id="hf-stop" class="btn-stop hidden" type="button">
+            Stop</button
+          ><span id="hf-status" class="text-xs"></span>
+        </div>
+      </form>
+    </div>
+    <div class="panel space-y-2">
+      <h3 class="font-semibold">Train a model</h3>
+      <p class="hint">
+        Open the notebook in Colab, select a T4 GPU, and run all cells. Supply
+        the data ZIP when prompted. Upload the resulting model ZIP above. For
+        your own data, use one JSONL record per sentence with
+        <code>words</code> and BIO <code>tags</code>. For other languages, set
+        <code>BASE</code> to <code>xlm-roberta-base</code>.
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <a class="btn-2" href="/api/demo/train.ipynb" download
+          >Training notebook</a
+        >
+        <a class="btn-2" href="/api/demo/train-data.zip" download
+          >Spanish example data</a
+        >
+        <a
+          class="btn-2"
+          href="https://colab.research.google.com/"
+          target="_blank"
+          rel="noopener"
+          >Open Colab</a
+        >
+      </div>
+    </div>
+  </div>
+</section>

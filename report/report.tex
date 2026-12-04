@@ -1,0 +1,62 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.85in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\title{Corpus Workbench\\From Cleaned Transcripts to Variationist Statistics}
+\author{William Morales \\ CSC 4343 Final Project}
+\date{}
+\begin{document}
+\maketitle
+
+\section{The research workflow}
+
+Variationist sociolinguists study where speakers choose among forms and what predicts those choices. For adjective intensification, the envelope of variation is the set of eligible adjective contexts. Each occurrence is a token of the variable. The variant is the intensifier used there, or zero if there is none. The denominator for an intensification rate is the number of eligible tokens.
+
+In my own research, the work is split across annotation, corpus search, and statistical tools. LVS and Rbrul take a coded spreadsheet. AntConc and \#LancsBox help search text. Corpus Workbench connects the coding and statistical steps through one browser interface. I expect the initial users to be a few linguists with similar workflows. Adoption depends on how much manual coding the app saves and how easily users can inspect and correct the output. I have yet to measure either with other users.
+
+\section{Design}
+
+\begin{center}
+\begin{tabular}{@{}lp{0.72\linewidth}@{}}
+\toprule
+Screen & Task \\
+\midrule
+Files & Upload already-cleaned documents. Confirm the parser language. Optionally join metadata by document ID. \\
+What to find & Define eligible contexts using word forms, part of speech, or dependency rules. Choose how variants are recognized. \\
+Run & Preview up to 40 tokens in context. Run the full corpus, inspect results, correct variants, and exclude ineligible tokens. \\
+Analysis & Select an outcome and filters. Compute rates, chi-square tests, logistic regression, correspondence analysis, or other summaries. Download tables and plots. \\
+Models & Import a Hugging Face token classifier or upload a model ZIP. The training notebook evaluates exact spans on development and test sets. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+One Docker service runs FastAPI and serves the browser interface. Readers extract text from files such as plain text, Word documents, ELAN, and TextGrid. For a general study, Stanza supplies tokenization, part of speech, lemmas, and dependencies. The worker applies a word list or spans from a transformer token classifier.
+
+\paragraph{English contractions.} The preset uses Stanza to locate auxiliary--negator pairs such as \emph{don't} and \emph{do not} in 24 GUM documents. The sample includes eight conversations, eight fiction texts, and eight textbook texts. Researchers review candidates for contexts that allow both forms. The demo compares rates and variant shares by genre and auxiliary.
+
+\paragraph{Spanish intensifiers.} The preset uses 24 cleaned interview excerpts from Cali, Cartagena, Medellín, and Tunja. After Stanza tokenizes the text, the full XLM-R Large checkpoint predicts eligible adjectives and adverbs and assigns intensifiers with its own prediction heads. The demo adds chi-square and logistic regression tables, speaker rates, a birth-year trend, lemma collocates, and correspondence analysis. The app includes source notes and the \href{https://huggingface.co/Hydragon123/spanish-intensifier-tagger}{model card}.
+
+The worker writes one row per eligible token, with its variant, linguistic factors, and joined metadata. Each run saves data and provenance, including settings and package versions. A saved review creates a child state. Analysis reads the selected state's stored token table, so a new filter or chart needs no model run. The UI offers a CSV export. The image includes both parsers. The longer Spanish demo downloads the pinned 2.25 GB checkpoint on first use and caches it on the data volume. The app includes both demo corpora and the optional BIO training example.
+
+\section{Validation}
+
+\begin{itemize}
+\item Pytest passed 55 checks, with five optional cases skipped. Coverage includes readers, variant rules, analysis, state, API behavior, and cancellation.
+\item Chromium verified uploads, settings, both demos, cancellation, token review, and analysis. A fresh Docker image downloaded the Spanish checkpoint once and reused the cached copy.
+\item Stanza found 141 candidates across 24 documents. The contracted share was 56/65 (86.2\%) in conversation, 37/55 (67.3\%) in fiction, and 3/21 (14.3\%) in textbooks. Across genres, 58/72 \emph{do} tokens and 10/29 \emph{be} tokens were contracted. These counts describe the preset's parser candidates.
+\item The Spanish demo found 1,199 candidate tokens, 158 with an intensifier (13.2\%). Regression used 24 speaker clusters. Both chi-square tables met the expected-count threshold. The checkpoint's separate test set reports F1 of .965 for host detection and .977 for intensifier identification. Some demo excerpts come from the development corpus. \href{https://huggingface.co/Hydragon123/spanish-intensifier-tagger/blob/429b8b1ba38d52a0469732111c68e9bc828d3331/metrics.json}{Published test metrics}.
+\item On the supplied splits, the optional BIO notebook produced development F1 of .87--.93 and test F1 of .77--.80.
+\end{itemize}
+
+Run \verb|docker compose up --build|, then open port 8000. Choose \emph{English contractions demo} or \emph{Spanish intensifiers demo} on Start, or upload your own files. Run the model, inspect the tokens, and select \emph{Show demo results} in Analysis. The repository contains the API and browser test scripts under \texttt{tests/}.
+
+\section{Reflection}
+
+The first version exposed Python and more statistical options. Forms made the workflow easier to explain. Preview and review let linguists check the envelope before interpreting a rate. A good classifier can yield a biased rate if the denominator includes ineligible contexts.
+
+The Spanish tagger learned from rule-generated labels followed by hand corrections. Errors or preferences in those labels can carry into predictions. Its host and intensifier predictions still need review, especially before applying it to other Spanish corpora. The English demo uses syntax to propose candidates, and reviewers decide which contexts allow a contraction.
+
+Only one of five optional development cases met both the count-agreement and rate-error thresholds on December 2. Speaker clustering requires at least 20 groups. The regression uses fixed coefficients. Model evaluation and annotation require external tools. A study with target users remains open.
+
+\end{document}

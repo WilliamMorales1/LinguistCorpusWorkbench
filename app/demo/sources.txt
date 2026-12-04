@@ -1,0 +1,95 @@
+English conversations, fiction, and textbooks from the Georgetown University
+Multilayer Corpus (GUM).
+
+Amir Zeldes (2017). The GUM Corpus: Creating Multilayer Resources in the Classroom.
+https://doi.org/10.1007/s10579-016-9343-x
+Document sources and contributor credits: https://gucorpling.org/gum/citations.html
+Corpus browser: https://gucorpling.org/gum/explore.html
+UD snapshot: https://github.com/UniversalDependencies/UD_English-GUM/tree/8e168382a25686ca6253deb7c4ef839494ddb154
+License: CC BY-NC-SA 4.0.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Eight documents per genre were sampled from sorted GUM IDs with seed 42.
+Text is extracted from sentence text fields, one sentence per line. Annotation
+columns are omitted and curly apostrophes are converted to straight apostrophes.
+
+The preset compares forms such as don't and do not in adjacent auxiliary and
+negator pairs. It excludes am not, auxiliary contractions such as 's not,
+and ambiguous forms such as ain't. Review candidate contexts before interpreting
+rates. The sample illustrates the workflow and supports descriptive comparisons.
+
+Study: Yaeger-Dror, Hall-Lew & Deckert (2002), It's not or isn't it?
+https://www.cambridge.org/core/journals/language-variation-and-change/article/abs/its-not-or-isnt-it-using-large-corpora-to-determine-the-influences-on-contraction-strategies/005704762DCCE89EAED41349D996D270
+
+conversation_artist.txt — GUM_conversation_artist
+  Shaggy Dog Story — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC060
+conversation_atoms.txt — GUM_conversation_atoms
+  Atoms Hanging Out — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC027
+conversation_blacksmithing.txt — GUM_conversation_blacksmithing
+  Actual Blacksmithing — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC001
+conversation_christmas.txt — GUM_conversation_christmas
+  Mickey Mouse Watch — UCSB
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC048
+conversation_erasmus.txt — GUM_conversation_erasmus
+  The Egg which Luther Hatched — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC025
+conversation_retirement.txt — GUM_conversation_retirement
+  This Retirement Bit — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC011
+conversation_risk.txt — GUM_conversation_risk
+  Risk — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/sites/secure.lsit.ucsb.edu.ling.d7/files/sitefiles/research/SBC/SBC024.trn
+conversation_scientist.txt — GUM_conversation_scientist
+  Wonderful Abstract Notions — Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+  https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC017
+fiction_beast.txt — GUM_fiction_beast
+  Mothers and Other Monsters — Maureen F. McHugh
+  http://smallbeerpress.com/wp-content/uploads/McHugh_Mothers.htm
+fiction_claus.txt — GUM_fiction_claus
+  The Last Christmas of Mrs. Claus — Alex Wilson
+  http://thoughtcrime.crummy.com/2009/Claus.html
+fiction_error.txt — GUM_fiction_error
+  Single-Bit Error — Ken Liu
+  http://thoughtcrime.crummy.com/2009/Error.html
+fiction_falling.txt — GUM_fiction_falling
+  Falling — Benjamin Rosenbaum
+  http://smallbeerpress.com/wp-content/uploads/Rosenbaum_Ant_King.pdf
+fiction_honour.txt — GUM_fiction_honour
+  The Honour of the Knights — Stephen J. Sweeney
+  https://www.battleforthesolarsystem.com/downloads/The%20Honour%20of%20the%20Knights%20(First%20Edition)%20(The%20Battle%20for%20the%20Solar%20System).html
+fiction_lunre.txt — GUM_fiction_lunre
+  A Stranger in Olondria, Chapter Two: Master Lunre — Sofia Samatar
+  http://smallbeerpress.com/download/16346/
+fiction_pag.txt — GUM_fiction_pag
+  Blingsight, Prologue — Peter Watts
+  http://www.rifters.com/real/Blindsight.htm
+fiction_wedding.txt — GUM_fiction_wedding
+  The Chemical Wedding by Christian Rosencreutz — Johann Valentin Andreae, John Crowley
+  http://smallbeerpress.com/wp-content/uploads/The_Chemical_Wedding_sample.pdf
+textbook_alamo.txt — GUM_textbook_alamo
+  Texas Government 2.0 — Kris Seago
+  https://oertx.highered.texas.gov/courseware/lesson/1045/overview
+textbook_anthropology.txt — GUM_textbook_anthropology
+  Introduction to Anthropology — Jennifer Hasty, David G. Lewis, Marjorie M. Snipes
+  https://openstax.org/books/introduction-anthropology/pages/3-2-the-winkiness-of-culture
+textbook_artwork.txt — GUM_textbook_artwork
+  What Makes an Artwork Beautiful? — Xiao Ouyang
+  https://press.rebus.community/intro-to-phil-aesthetics/chapter/what-makes-an-artwork-beautiful/
+textbook_chemistry.txt — GUM_textbook_chemistry
+  Chemistry: Atoms First 2e — Paul Flowers, Edward J. Neth, William R. Robinson, Klaus Theopold, Richard Langley
+  https://openstax.org/details/books/chemistry-atoms-first-2e
+textbook_cognition.txt — GUM_textbook_cognition
+  Psychology — Rose Spielman, Kathryn Dumpner, William Jenkins, Arlene Lacombe, Marilyn Lovett, Marion Perlmutter
+  https://openstax.org/books/psychology/pages/7-1-what-is-cognition
+textbook_history.txt — GUM_textbook_history
+  U.S. History — P. Scott Corbett, Volker Janssen, John M. Lund, Todd Pfannestiel, Sylvie Waskiewicz, Paul Vickery
+  https://openstax.org/details/books/us-history
+textbook_labor.txt — GUM_textbook_labor
+  Economics 2e — Steven A. Greenlaw, David Shapiro, Timothy Taylor, Eric Dodge, Cynthia Gamez, Andres Jauregui, Diane Keenan, Craig Richardson, Ralph Sonenshine, Dan MacDonald, Amyaz Moledina
+  https://openstax.org/books/principles-economics-2e/pages/1-1-what-is-economics-and-why-is-it-important
+textbook_sociology.txt — GUM_textbook_sociology
+  Introduction to Sociology 2e — Heather Griffins, Nathan Keirns, Eric Strayer, Tommy Sadler, Susan Cody-Rydzewski, Gail Scaramuzzo, Sally Vyain, Jeff Bry, Faye Jones
+  https://openstax.org/books/introduction-sociology-2e/pages/3-1-what-is-culture

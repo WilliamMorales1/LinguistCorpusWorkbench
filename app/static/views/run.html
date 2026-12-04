@@ -1,0 +1,60 @@
+<!-- ================= 3. RUN ================= -->
+<section data-view="run" class="space-y-4 hidden">
+  <div class="panel space-y-3">
+    <h2 class="text-[15px] font-semibold">Step 3: Run</h2>
+    <div id="run-summary" class="text-xs space-y-1"></div>
+    <div class="flex flex-wrap items-center gap-3">
+      <button id="run-btn" class="btn-1" type="button">
+        Find tokens and variants
+      </button>
+      <button
+        id="preview-btn"
+        class="btn-2"
+        type="button"
+        title="Parse only the first sentences and list up to 40 tokens in context. Nothing is saved."
+      >
+        Preview 40 tokens
+      </button>
+      <button id="run-stop" class="btn-stop hidden" type="button">Stop</button>
+      <div id="run-bar" class="bar hidden"><div></div></div>
+      <span id="run-status" class="text-xs muted"></span>
+    </div>
+    <div id="run-out" class="out space-y-3"></div>
+  </div>
+  <details id="review-panel" class="panel space-y-3 hidden">
+    <summary class="text-sm font-semibold">Review tokens</summary>
+    <p class="hint">
+      Uncheck Keep to exclude a token. Edit its variant to correct it. Analysis
+      uses saved corrections.
+    </p>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <label
+        >Show
+        <select id="rv-show">
+          <option value="all">all tokens</option>
+          <option value="applied">overt variants</option>
+          <option value="zero">zero variants</option>
+          <option value="edited">corrected tokens</option>
+        </select></label
+      >
+      <input
+        id="rv-q"
+        type="search"
+        placeholder="Find word, variant, or document"
+        class="w-56"
+      />
+      <button id="rv-prev" class="btn-2" type="button">Previous</button>
+      <button id="rv-next" class="btn-2" type="button">Next</button>
+      <span id="rv-page" class="muted"></span>
+    </div>
+    <div id="rv-table" class="out overflow-x-auto"></div>
+    <datalist id="rv-variants"></datalist>
+    <div class="flex flex-wrap items-center gap-2">
+      <button id="rv-save" class="btn-1" type="button">Save corrections</button>
+      <button id="rv-undo" class="btn-2" type="button">
+        Discard all corrections
+      </button>
+      <span id="rv-status" class="text-xs muted"></span>
+    </div>
+  </details>
+</section>

@@ -1,0 +1,12 @@
+Twenty-four cleaned interview excerpts from Cartagena, Cali, Medellín,
+and Tunja, with six speakers per city. The demo retains the earlier eight
+excerpts and adds 16 from the cleaned SpanishIntensifiers corpus.
+S01–S24 join the excerpts to speakers.csv. Personal names in the added
+excerpts were redacted where identified.
+
+Model: Hydragon123/spanish-intensifier-tagger
+https://huggingface.co/Hydragon123/spanish-intensifier-tagger
+Revision: 429b8b1ba38d52a0469732111c68e9bc828d3331
+
+This sample illustrates the workflow. Some excerpts come from the
+model-development corpus. Review predictions before interpreting results.

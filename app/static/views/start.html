@@ -1,0 +1,70 @@
+<!-- ================= START ================= -->
+<section data-view="start" class="space-y-4 hidden">
+  <div class="panel space-y-3">
+    <p>Find and compare linguistic variants in your own texts.</p>
+    <a class="btn-1" href="#files">Start with my own files</a>
+    <h2 class="text-[15px] font-semibold">Try a demo</h2>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <div class="space-y-1">
+        <button id="demo-btn" data-study="english" class="btn-2" type="button">
+          English contractions demo
+        </button>
+        <p class="hint">
+          Compare <em>don't</em> and <em>do not</em> across 24 GUM texts.
+          <a href="/api/demo/sources" class="underline">Sources and license</a>.
+        </p>
+      </div>
+      <div class="space-y-1">
+        <button
+          id="demo-spanish-btn"
+          data-study="spanish"
+          class="btn-2"
+          type="button"
+        >
+          Spanish intensifiers demo
+        </button>
+        <p class="hint">
+          Find intensifiers such as <em>muy</em> and <em>tan</em> in 24
+          Colombian interview excerpts. This demo takes longer. The first load
+          downloads a 2.25 GB model.
+          <a href="/api/demo/sources?study=spanish" class="underline"
+            >Sources and model</a
+          >.
+        </p>
+      </div>
+    </div>
+    <span id="demo-status" class="text-xs muted" role="status"></span>
+  </div>
+  <div class="panel space-y-2">
+    <h2 class="text-[15px] font-semibold">Glossary</h2>
+    <dl class="space-y-1">
+      <div>
+        <dt class="inline font-semibold">Document:</dt>
+        <dd class="inline">
+          an uploaded text file. Its filename without the extension is its ID.
+        </dd>
+      </div>
+      <div>
+        <dt class="inline font-semibold">Token:</dt>
+        <dd class="inline">
+          one eligible context in the envelope of variation. Rates use all
+          eligible tokens.
+        </dd>
+      </div>
+      <div>
+        <dt class="inline font-semibold">Variant:</dt>
+        <dd class="inline">the form used in a token.</dd>
+      </div>
+      <div>
+        <dt class="inline font-semibold">Zero:</dt>
+        <dd class="inline">the variant for a token with no overt form.</dd>
+      </div>
+      <div>
+        <dt class="inline font-semibold">Factor:</dt>
+        <dd class="inline">
+          a column used to compare variants, such as speaker age.
+        </dd>
+      </div>
+    </dl>
+  </div>
+</section>

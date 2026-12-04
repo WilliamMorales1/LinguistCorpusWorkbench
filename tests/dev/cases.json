@@ -1,0 +1,247 @@
+{
+  "_about": "Dev cases: published variables in other languages. 'config' = settings a non-coding linguist builds in the What to find tab with the variable-kind presets (2026-12-02). Gold = token coding from UD gold trees (gum, parisstories) or hand coding (ranuki).",
+  "en_future": {
+    "corpus": "gum",
+    "gold": "future.gold.csv",
+    "language": "en",
+    "variable": "English future temporal reference: will / 'll / going to / gonna",
+    "literature": [
+      "Tagliamonte, Durham & Smith 2014, Grammaticalization at an early stage: future 'be going to' in conservative British dialects, English Language and Linguistics 18(1)",
+      "Torres Cacoullos & Walker 2009, The present of the English future, Language 85(2)"
+    ],
+    "source": "GUM (Zeldes 2017), UD_English-GUM conversation/interview/vlog/speech; conversations are Santa Barbara Corpus excerpts. CC BY / CC BY-NC-SA.",
+    "envelope": "main verb of a clause with future aux will/'ll/won't, or xcomp of present-tense going/gon + to. Past 'was going to' out.",
+    "config": {
+      "language": "en",
+      "slots": {
+        "mode": "variants"
+      },
+      "variants": {
+        "source": "words",
+        "words": [
+          "will",
+          "'ll",
+          "going to",
+          "gonna",
+          "won't"
+        ],
+        "groups": {
+          "will": "will",
+          "won't": "will",
+          "'ll": "'ll",
+          "going to": "going to",
+          "gonna": "gonna"
+        },
+        "group_default": "other"
+      },
+      "paragraphs": "line"
+    },
+    "compare": "variant_group",
+    "zero_group": "none"
+  },
+  "en_relativizer": {
+    "corpus": "gum",
+    "gold": "relativizer.gold.csv",
+    "language": "en",
+    "variable": "English relative markers: that / which / who / zero",
+    "literature": [
+      "Tagliamonte, Smith & Lawrence 2005, No taming the vernacular! Insights from the relatives in northern Britain, Language Variation and Change 17(1)",
+      "D'Arcy & Tagliamonte 2010, Prestige, accommodation, and the legacy of relative who, Language in Society 39(3)"
+    ],
+    "source": "GUM spoken genres, as en_future.",
+    "envelope": "every relative clause (acl:relcl head) introduced by that/which/who/whom or nothing; whose/where/when out.",
+    "config": {
+      "language": "en",
+      "slots": {
+        "deprel": [
+          "acl:relcl"
+        ]
+      },
+      "variants": {
+        "source": "words",
+        "words": [
+          "that",
+          "which",
+          "who",
+          "whom"
+        ],
+        "before": 3,
+        "side": "before",
+        "scope": "dependents",
+        "on_slot": false,
+        "groups": {
+          "that": "that",
+          "which": "which",
+          "who": "who",
+          "whom": "who"
+        },
+        "group_default": "other"
+      },
+      "paragraphs": "line"
+    },
+    "compare": "variant_group",
+    "zero_group": "none",
+    "zero_name": "zero"
+  },
+  "en_quotative": {
+    "corpus": "gum",
+    "gold": "quotative.gold.csv",
+    "language": "en",
+    "docs_exclude": {
+      "genre": [
+        "speech"
+      ]
+    },
+    "variable": "English quotatives: say / go / be like",
+    "literature": [
+      "Tagliamonte & D'Arcy 2004, He's like, she's like: The quotative system in Canadian youth, Journal of Sociolinguistics 8(4)",
+      "Buchstaller 2014, Quotatives: New Trends and Sociolinguistic Implications, Wiley"
+    ],
+    "source": "GUM conversation/interview/vlog. Gold: say/go + direct quote clause, be + like + quote; indirect speech hand-excluded; zero quotatives and think not coded.",
+    "envelope": "verb introducing direct reported speech or thought.",
+    "config": {
+      "language": "en",
+      "slots": {
+        "mode": "variants",
+        "has_dependent": [
+          "ccomp",
+          "parataxis"
+        ]
+      },
+      "variants": {
+        "source": "words",
+        "value": "lemma",
+        "words": [
+          "say",
+          "says",
+          "said",
+          "saying",
+          "go",
+          "goes",
+          "went",
+          "going",
+          "was like",
+          "is like",
+          "'s like",
+          "'m like",
+          "were like",
+          "are like",
+          "be like",
+          "being like"
+        ],
+        "groups": {
+          "say": "say",
+          "go": "go",
+          "be like": "be like"
+        },
+        "group_default": "other"
+      },
+      "paragraphs": "line"
+    },
+    "compare": "variant_group",
+    "zero_group": "none"
+  },
+  "fr_ne": {
+    "corpus": "parisstories",
+    "gold": "ne.gold.csv",
+    "language": "fr",
+    "variable": "French negative particle ne: retained vs deleted",
+    "literature": [
+      "Ashby 2001, Un nouveau regard sur la chute du ne en francais parle tourangeau, Journal of French Language Studies 11(1)",
+      "Armstrong & Smith 2002, The influence of linguistic and social factors on ne deletion in French, Journal of French Language Studies 12(1)",
+      "Coveney 2002, Variability in Spoken French, 2nd ed."
+    ],
+    "source": "ParisStories (Kahane et al. 2021), UD_French-ParisStories dev+test, spoken Paris French 2019-2021, CC BY-SA 4.0.",
+    "envelope": "sentential negator pas/jamais/rien/personne/plus/aucun whose head is or carries a finite verb; ne...que and bare 'non'/'pas' out.",
+    "config": {
+      "language": "fr",
+      "slots": {
+        "lemmas": [
+          "pas",
+          "jamais",
+          "rien",
+          "personne",
+          "plus"
+        ]
+      },
+      "variants": {
+        "source": "words",
+        "words": [
+          "ne",
+          "n'"
+        ],
+        "before": 3,
+        "side": "before",
+        "scope": "linked",
+        "on_slot": false,
+        "groups": {
+          "ne": "ne",
+          "n'": "ne"
+        },
+        "group_default": "ne"
+      },
+      "paragraphs": "line"
+    },
+    "compare": "variant_group",
+    "zero_group": "none",
+    "gold_zero": "zero"
+  },
+  "ja_ranuki": {
+    "corpus": "ranuki",
+    "gold": "ranuki.gold.csv",
+    "language": "ja",
+    "variable": "Japanese potential suffix: -rareru vs ra-nuki -reru on ichidan verbs and kuru",
+    "literature": [
+      "Matsuda 1993, Dissecting analogical leveling quantitatively: the case of the innovative potential suffix in Tokyo Japanese, Language Variation and Change 5(1)"
+    ],
+    "source": "Hand-written test sentences (3 speakers by age), not corpus text; distractors: passive/honorific -rareru, godan potentials.",
+    "envelope": "potential form of ichidan verb or kuru; passive and honorific -rareru out.",
+    "config": {
+      "language": "ja",
+      "slots": {
+        "upos": [
+          "VERB"
+        ],
+        "lemmas": [
+          "見る",
+          "来る",
+          "食べる",
+          "起きる",
+          "寝る",
+          "出る",
+          "着る"
+        ]
+      },
+      "variants": {
+        "source": "words",
+        "words": [
+          "られる",
+          "られ"
+        ],
+        "before": 2,
+        "side": "after",
+        "scope": "dependents",
+        "on_slot": false,
+        "slot_forms": [
+          [
+            "*れ",
+            "reru"
+          ],
+          [
+            "*れる",
+            "reru"
+          ]
+        ],
+        "groups": {
+          "られる": "rareru",
+          "られ": "rareru",
+          "reru": "reru"
+        },
+        "group_default": "other"
+      },
+      "paragraphs": "line"
+    },
+    "compare": "variant_group",
+    "zero_group": "none"
+  }
+}

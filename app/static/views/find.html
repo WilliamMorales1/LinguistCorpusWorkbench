@@ -1,0 +1,359 @@
+<!-- ================= 2. WHAT TO FIND ================= -->
+<section data-view="find" class="space-y-4 hidden">
+  <form id="cfg-form" class="panel space-y-4" autocomplete="off">
+    <h2 class="text-[15px] font-semibold">Step 2: What to find</h2>
+
+    <fieldset id="parser-settings">
+      <legend>Parser stages</legend>
+      <div class="checks" aria-describedby="parser-stage-hint">
+        <label
+          ><input type="checkbox" id="c-parser-pos" checked /> Part-of-speech
+          tagging</label
+        >
+        <label
+          ><input type="checkbox" id="c-parser-depparse" checked /> Dependency
+          parsing</label
+        >
+      </div>
+      <p class="hint" id="parser-stage-hint">
+        Tagging supplies lemmas and features. Dependency parsing requires
+        tagging.
+      </p>
+    </fieldset>
+
+    <fieldset id="envelope-settings">
+      <legend>Envelope of variation</legend>
+      <div class="space-y-3">
+        <div>
+          <span class="lbl">Variable presets</span>
+          <div class="flex flex-wrap gap-2" id="c-kinds">
+            <button
+              type="button"
+              class="btn-2"
+              data-kind="alternation"
+              title="Token = every place one of the variants occurs"
+            >
+              Word choice
+            </button>
+            <button
+              type="button"
+              class="btn-2"
+              data-kind="presence"
+              title="Token = an anchor word; variant = a word near it, or zero"
+            >
+              Presence or absence
+            </button>
+            <button
+              type="button"
+              class="btn-2"
+              data-kind="form"
+              title="Token = a word; variant = its own ending"
+            >
+              Word form
+            </button>
+          </div>
+          <p id="c-kind-hint" class="hint mt-1"></p>
+        </div>
+        <div class="checks">
+          <label
+            ><input type="radio" name="c-mode" value="words" checked /> Tokens
+            match these rules</label
+          >
+          <label
+            ><input type="radio" name="c-mode" value="variants" /> Each variant
+            match is a token</label
+          >
+        </div>
+        <div id="slot-rules" class="space-y-3">
+          <div>
+            <span class="lbl">Parts of speech (none selected = all)</span>
+            <div id="c-upos" class="checks"></div>
+          </div>
+          <label class="block md:w-1/3"
+            ><span class="lbl">Lemmas (comma or line separated)</span
+            ><textarea
+              id="c-lemmas"
+              rows="3"
+              placeholder="Empty matches all"
+            ></textarea>
+          </label>
+        </div>
+        <details>
+          <summary class="text-xs muted">More token rules</summary>
+          <div class="mt-2">
+            <span class="lbl">Add a relation</span>
+            <div class="flex flex-wrap gap-1" id="c-relpick">
+              <button type="button" class="chip" data-rel="acl:relcl">
+                verb of a relative clause
+              </button>
+              <button type="button" class="chip" data-rel="nsubj">
+                subject
+              </button>
+              <button type="button" class="chip" data-rel="obj">object</button>
+              <button type="button" class="chip" data-rel="ccomp">
+                complement clause
+              </button>
+              <button type="button" class="chip" data-rel="xcomp">
+                open complement
+              </button>
+              <button type="button" class="chip" data-rel="amod">
+                adjective in a noun phrase
+              </button>
+              <button type="button" class="chip" data-rel="advmod">
+                adverb modifier
+              </button>
+              <button type="button" class="chip" data-rel="aux">
+                auxiliary
+              </button>
+              <button type="button" class="chip" data-rel="root">
+                main verb of the sentence
+              </button>
+            </div>
+          </div>
+          <div class="grid md:grid-cols-2 gap-3 mt-2">
+            <label
+              ><span class="lbl">Leave out these words or lemmas</span
+              ><textarea id="c-exclude" rows="3"></textarea>
+            </label>
+            <label
+              ><span class="lbl"
+                >Word must match pattern (regular expression)</span
+              ><input
+                id="c-pattern"
+                type="text"
+                class="w-full"
+                placeholder="ing$"
+            /></label>
+            <label
+              ><span class="lbl">Only these relations</span
+              ><input
+                id="c-deprel"
+                type="text"
+                class="w-full"
+                placeholder="acl:relcl, ccomp"
+            /></label>
+            <label
+              ><span class="lbl">Leave out these relations</span
+              ><input
+                id="c-nodeprel"
+                type="text"
+                class="w-full"
+                placeholder="discourse, vocative"
+            /></label>
+            <label
+              ><span class="lbl">Word must have all these features</span
+              ><input
+                id="c-feats"
+                type="text"
+                class="w-full"
+                placeholder="Polarity=Neg, VerbForm=Fin, Tense=Pres"
+            /></label>
+            <label
+              ><span class="lbl"
+                >Must have a dependent with this relation or lemma</span
+              ><input
+                id="c-hasdep"
+                type="text"
+                class="w-full"
+                placeholder="ccomp, cop, like"
+            /></label>
+            <label
+              ><span class="lbl">Head part of speech</span
+              ><input
+                id="c-headupos"
+                type="text"
+                class="w-full"
+                placeholder="VERB, AUX"
+            /></label>
+            <label>
+              <span class="lbl">Head relation</span>
+              <input
+                id="c-headdeprel"
+                type="text"
+                class="w-full"
+                placeholder="acl:relcl"
+              />
+            </label>
+            <label
+              ><span class="lbl">Required head features</span
+              ><input
+                id="c-headfeats"
+                type="text"
+                class="w-full"
+                placeholder="VerbForm=Fin"
+            /></label>
+          </div>
+          <p class="hint mt-1">
+            Use Universal Dependencies names. Check the tokens table for parser
+            output.
+          </p>
+        </details>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Variants</legend>
+      <div class="space-y-3">
+        <div class="checks">
+          <label
+            ><input type="radio" name="c-source" value="words" checked /> Word
+            list</label
+          >
+          <label
+            ><input type="radio" name="c-source" value="model" /> Neural
+            model</label
+          >
+        </div>
+        <div id="src-model" class="flex flex-wrap gap-4 items-start">
+          <div>
+            <span class="lbl">Model</span
+            ><select id="c-model"></select>
+          </div>
+          <div id="model-label-settings">
+            <span class="lbl">Labels to use</span>
+            <div id="c-labels" class="checks"></div>
+          </div>
+          <p id="c-model-desc" class="hint w-full"></p>
+          <p id="c-model-warn" class="warn text-xs w-full"></p>
+        </div>
+        <div id="src-words" class="hidden">
+          <label
+            ><span class="lbl"
+              >Variant words or phrases (one per line or comma)</span
+            ><textarea id="c-words" rows="3"></textarea>
+          </label>
+        </div>
+        <div id="win-box" class="flex flex-wrap gap-2 items-end">
+          <label
+            ><span class="lbl">Look up to</span
+            ><input
+              id="c-before"
+              type="number"
+              min="0"
+              max="10"
+              value="3"
+              class="w-20"
+          /></label>
+          <label
+            ><span class="lbl">words</span
+            ><select id="c-side">
+              <option value="before">before the token</option>
+              <option value="after">after the token</option>
+              <option value="both">on either side of the token</option>
+            </select></label
+          >
+          <label
+            ><span class="lbl">counting</span
+            ><select id="c-scope">
+              <option value="window">all words in range</option>
+              <option value="dependents">dependents at any distance</option>
+              <option value="linked">linked words at any distance</option>
+            </select></label
+          >
+        </div>
+        <p class="hint">
+          Linked words include dependents, the head, and its other dependents.
+        </p>
+        <label class="block md:w-1/2"
+          ><span class="lbl"
+            >Word form rules. Use <code>*ing</code>, <code>un*</code>, or regex.
+            First match wins.</span
+          ><textarea
+            id="c-slotforms"
+            rows="2"
+            placeholder="*in' => -in'&#10;*ing => -ing"
+          ></textarea>
+        </label>
+        <details id="variant-settings">
+          <summary class="text-xs muted">More variant options</summary>
+          <div class="flex flex-wrap gap-5 items-end mt-2">
+            <label class="inline-flex gap-2 items-center"
+              ><input id="c-onslot" type="checkbox" checked /> Include the token
+              word</label
+            >
+            <label
+              ><span class="lbl">Name for no variant</span
+              ><input id="c-zero" type="text" value="zero" class="w-28"
+            /></label>
+            <div>
+              <span class="lbl">Variant value</span>
+              <div class="checks">
+                <label
+                  ><input type="radio" name="c-value" value="text" checked />
+                  the words found</label
+                ><label title="said, says -> say"
+                  ><input type="radio" name="c-value" value="lemma" /> their
+                  lemmas</label
+                ><label
+                  ><input type="radio" name="c-value" value="label" /> the model
+                  label</label
+                >
+              </div>
+            </div>
+            <label
+              class="inline-flex gap-2 items-center"
+              title="Counts spellings with and without accents as one variant"
+              ><input id="c-fold" type="checkbox" /> Ignore accents</label
+            >
+          </div>
+          <div class="grid md:grid-cols-2 gap-3 mt-3">
+            <label
+              ><span class="lbl"
+                >Rename token matches <code>pattern =&gt; name</code>. First
+                match wins.</span
+              ><textarea
+                id="c-slotnames"
+                rows="3"
+                placeholder="^gon => going to"
+              ></textarea>
+            </label>
+            <div>
+              <label
+                ><span class="lbl"
+                  >Variant groups
+                  <code>variant, variant =&gt; group</code></span
+                ><textarea
+                  id="c-groups"
+                  rows="3"
+                  placeholder="word1, word2 => group name"
+                ></textarea>
+              </label>
+              <label class="mt-1 inline-flex gap-2 items-center"
+                ><span class="lbl">Group for unlisted variants</span
+                ><input id="c-groupdef" type="text" value="other" class="w-28"
+              /></label>
+            </div>
+          </div>
+        </details>
+      </div>
+    </fieldset>
+
+    <details>
+      <summary class="text-xs muted">Settings file and reset</summary>
+      <div class="flex flex-wrap gap-2 mt-2 items-center">
+        <button
+          id="cfg-save"
+          class="btn-2"
+          type="button"
+          title="Download these settings as a file"
+        >
+          Save settings
+        </button>
+        <button
+          id="cfg-load"
+          class="btn-2"
+          type="button"
+          title="Load settings saved earlier"
+        >
+          Load settings
+        </button>
+        <input id="cfg-file" type="file" accept=".json" class="hidden" />
+        <button id="cfg-reset" class="btn-2" type="button">Reset</button>
+      </div>
+    </details>
+  </form>
+  <div class="flex justify-between">
+    <a class="btn-2" href="#files">Back: Files</a
+    ><a class="btn-1" href="#run">Next: Run</a>
+  </div>
+</section>

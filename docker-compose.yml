@@ -1,0 +1,12 @@
+services:
+  web:
+    build: .
+    container_name: corpus-workbench
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/code/data
+    restart: unless-stopped
+
+volumes:
+  data:

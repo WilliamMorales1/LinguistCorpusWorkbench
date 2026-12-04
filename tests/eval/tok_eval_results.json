@@ -1,0 +1,44 @@
+{
+ "regex (app)": {
+  "gold_y": 458,
+  "gold_n": 42,
+  "tp": 454,
+  "fn": 4,
+  "fp": 30,
+  "host_P": 0.938,
+  "host_R": 0.991,
+  "host_F1": 0.964,
+  "Int_agree|found": 0.993,
+  "Adj_type_acc|found": 0.753,
+  "tokenize_s": 0.1,
+  "total_s": 19.2
+ },
+ "regex+clean": {
+  "gold_y": 458,
+  "gold_n": 42,
+  "tp": 454,
+  "fn": 4,
+  "fp": 30,
+  "host_P": 0.938,
+  "host_R": 0.991,
+  "host_F1": 0.964,
+  "Int_agree|found": 0.993,
+  "Adj_type_acc|found": 0.753,
+  "tokenize_s": 0.3,
+  "total_s": 19.4
+ },
+ "stanza+clean (pipeline)": {
+  "gold_y": 458,
+  "gold_n": 42,
+  "tp": 454,
+  "fn": 4,
+  "fp": 29,
+  "host_P": 0.94,
+  "host_R": 0.991,
+  "host_F1": 0.965,
+  "Int_agree|found": 0.993,
+  "Adj_type_acc|found": 0.753,
+  "tokenize_s": 2310.6,
+  "total_s": 19.1
+ }
+}

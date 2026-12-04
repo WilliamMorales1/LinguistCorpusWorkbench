@@ -1,0 +1,8 @@
+__pycache__
+*.pyc
+.cache
+*.sqlite
+.env
+data
+*.duckdb
+*.parquet

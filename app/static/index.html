@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Corpus Workbench</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/tailwind-config.js"></script>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="min-h-screen font-sans text-sm">
+    <header
+      class="border-b"
+      style="background: var(--panel); border-color: var(--rule)"
+    >
+      <div
+        class="max-w-screen-2xl mx-auto px-4 flex flex-wrap items-end gap-x-6 gap-y-1"
+      >
+        <h1 class="text-base font-semibold py-2 mr-2">Corpus Workbench</h1>
+        <nav class="flex flex-wrap gap-x-5" aria-label="Steps">
+          <a href="#start" data-view-link="start" class="tab">Start</a>
+          <a href="#files" data-view-link="files" class="tab"
+            >1. Files<span class="tick" data-tick="files"></span
+          ></a>
+          <a href="#find" data-view-link="find" class="tab">2. What to find</a>
+          <a href="#run" data-view-link="run" class="tab"
+            >3. Run<span class="tick" data-tick="run"></span
+          ></a>
+          <a href="#analysis" data-view-link="analysis" class="tab"
+            >4. Analysis</a
+          >
+        </nav>
+        <div class="ml-auto flex items-end gap-5">
+          <a href="#models" data-view-link="models" class="tab">Models</a>
+          <span id="server-badge">Checking server</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-screen-2xl mx-auto px-4 py-4 space-y-4">
+      <!-- include:start -->
+      <!-- include:files -->
+      <!-- include:find -->
+      <!-- include:run -->
+      <!-- include:models -->
+      <!-- include:analysis -->
+    </main>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

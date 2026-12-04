@@ -1,0 +1,3 @@
+report/*.pdf
+**/__pycache__/
+.build*

@@ -1,0 +1,25 @@
+doc,Genre,Document words
+conversation_artist,Conversation,1211
+conversation_atoms,Conversation,879
+conversation_blacksmithing,Conversation,1190
+conversation_christmas,Conversation,816
+conversation_erasmus,Conversation,1085
+conversation_retirement,Conversation,660
+conversation_risk,Conversation,690
+conversation_scientist,Conversation,960
+fiction_beast,Fiction,918
+fiction_claus,Fiction,712
+fiction_error,Fiction,722
+fiction_falling,Fiction,803
+fiction_honour,Fiction,858
+fiction_lunre,Fiction,630
+fiction_pag,Fiction,1100
+fiction_wedding,Fiction,766
+textbook_alamo,Textbook,1014
+textbook_anthropology,Textbook,885
+textbook_artwork,Textbook,909
+textbook_chemistry,Textbook,816
+textbook_cognition,Textbook,981
+textbook_history,Textbook,1233
+textbook_labor,Textbook,570
+textbook_sociology,Textbook,1042
