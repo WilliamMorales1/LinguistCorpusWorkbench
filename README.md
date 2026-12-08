@@ -12,7 +12,7 @@ Variationist work needs several tools chained by hand: LVS or Rbrul need pre-cod
 docker compose up --build        # http://localhost:8000
 ```
 
-NVIDIA GPU (untested locally):
+NVIDIA GPU:
 
 ```
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
@@ -77,5 +77,3 @@ app/                 FastAPI backend (*.py)
 tests/               pytest, UI smoke, eval scripts, dev cases
 report/              report.tex, report.pdf
 ```
-
-`AGENTS.md`, `STATE.md`, `LOG.md` are development notes.
