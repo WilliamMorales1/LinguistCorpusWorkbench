@@ -59,7 +59,7 @@ def _kwic(r):
 
 
 def rows(states, sid, offset=0, limit=50, show="all", q="", edits=None):
-    """rows returns one page of slots as KWIC lines (row, doc, left, slot, right, variant, lemma, upos) with the filter applied."""
+    """rows returns one page of slots as KWIC lines (row, doc, left, slot, right, variant, lemma, part_of_speech) with the filter applied."""
     meta, saved = base(states, sid)
     df = states.frame(meta["id"], "slots")
     edits = saved if edits is None else clean_edits(edits, len(df))
@@ -102,7 +102,7 @@ def rows(states, sid, offset=0, limit=50, show="all", q="", edits=None):
                 "right": right,
                 "variant": str(r["variant"]),
                 "lemma": str(r.get("lemma", "")),
-                "upos": str(r.get("upos", "")),
+                "part_of_speech": str(r.get("part_of_speech", r.get("upos", ""))),
             }
         )
     variants = sorted(

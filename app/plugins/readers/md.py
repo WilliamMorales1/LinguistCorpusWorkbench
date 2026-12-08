@@ -1,4 +1,5 @@
 import re
+from typing import ClassVar
 
 from app.plugins.readers._util import decode, doc
 
@@ -24,7 +25,7 @@ class MdReader:
     name = "md"
     version = "1"
     extensions = (".md", ".markdown")
-    options = {}
+    options: ClassVar[dict[str, str]] = {}
 
     def read(self, filename, data, options=None):
         text = decode(data).replace("\r\n", "\n")

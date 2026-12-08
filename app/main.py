@@ -1,7 +1,6 @@
 import io
 import json
 import os
-import re
 import time
 import zipfile
 from contextlib import asynccontextmanager
@@ -15,14 +14,28 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app import analysis, cancel, jobs, review, tagger
+from app import (
+    analysis,
+    cancel,
+    colab,
+    colnames,
+    device,
+    jobs,
+    langid,
+    remote,
+    review,
+    tagger,
+    worker,
+)
 from app.demo.spanish import checkpoint
 from app.files import Files
 from app.models import ModelError, Models, slug
 from app.states import StateError, States
+from app.tagger import CONLLU
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEMO_DIR = Path(__file__).parent / "demo"
+NOTEBOOK_DIR = Path(__file__).parent / "notebooks"
 LANGUAGE_PROCESSORS = "tokenize,mwt,pos,lemma,depparse"
 PACKAGES = (
     "pandas",
@@ -54,7 +67,6 @@ def _versions():
 async def lifespan(app: FastAPI):
     data = Path(os.environ.get("DATA_DIR", "data"))
     store["models"] = Models(data / "models")
-    store["models"].remove_legacy_demo()
     store["files"] = Files(data / "uploads", data / "models")
     store["states"] = States(data / "states", int(os.environ.get("MAX_STATES", "200")))
     yield
@@ -63,28 +75,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Corpus Workbench", lifespan=lifespan)
 
 
-class RunIdMiddleware:
-    """RunIdMiddleware binds the X-Run-Id header to cancel.current for the whole request, threadpool work included."""
-
-    def __init__(self, inner):
-        self.inner = inner
-
-    async def __call__(self, scope, receive, send):
-        rid = (
-            dict(scope.get("headers") or []).get(b"x-run-id")
-            if scope["type"] == "http"
-            else None
-        )
-        if not rid:
-            return await self.inner(scope, receive, send)
-        token = cancel.current.set(rid.decode("latin-1")[:64])
-        try:
-            await self.inner(scope, receive, send)
-        finally:
-            cancel.current.reset(token)
-
-
-app.add_middleware(RunIdMiddleware)
+app.add_middleware(cancel.RunIdMiddleware)
+app.include_router(worker.router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -130,6 +122,13 @@ async def health_check():
     return {"status": "ok", "versions": _versions()}
 
 
+@app.get("/api/device")
+async def device_info():
+    """device_info reports whether this server has a CUDA GPU and whether it accepts remote runs."""
+    info = await run_in_threadpool(device.server_info)
+    return {**info, "worker": bool(os.environ.get("WORKER_TOKEN"))}
+
+
 def _intake(pairs, base=None):
     files, states = store["files"], store["states"]
     try:
@@ -153,30 +152,11 @@ def _intake(pairs, base=None):
 
 
 def detect_language(docs):
-    """detect_language uses common words and scripts for a lightweight upload-time guess."""
-    text = " ".join(docs["text"].astype(str).tolist())[:100_000].lower()
-    if not text.strip():
-        return None
-    if re.search(r"[\u3040-\u30ff]", text):
-        return "ja"
-    words = set(re.findall(r"[^\W\d_]+", text, flags=re.UNICODE))
-    markers = {
-        "de": {"der", "die", "das", "und", "ist", "nicht", "mit", "auf", "ein", "eine"},
-        "en": {"the", "and", "of", "to", "in", "is", "that", "with", "this", "are"},
-        "es": {"el", "los", "las", "que", "y", "una", "del", "para", "pero", "muy"},
-        "fr": {"le", "les", "des", "et", "une", "dans", "avec", "pour", "qui", "pas"},
-        "it": {"il", "lo", "gli", "di", "che", "una", "per", "con", "non", "sono"},
-        "pt": {"não", "uma", "com", "os", "as", "que", "são", "do", "da", "para"},
-    }
-    scores = {lang: len(words & vocab) for lang, vocab in markers.items()}
-    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-    if ranked[0][1] < 2 or ranked[0][1] == ranked[1][1]:
-        return None
-    return ranked[0][0]
+    return langid.detect(docs["text"].astype(str).tolist()) if len(docs) else None
 
 
 @app.post("/api/files")
-async def upload_files(files: list[UploadFile] = File(...), add: str = Form("")):
+async def upload_files(files: list[UploadFile] = File(...), add: str = Form("")):  # noqa: B008
     """upload_files saves the files (added to file set `add` if given) and reads text files into the docs table."""
     pairs = [(f.filename or "file", await f.read()) for f in files]
     return await run_in_threadpool(_intake, pairs, add or None)
@@ -201,7 +181,7 @@ async def file_columns(fid: str, name: str, state: str = ""):
         table = await run_in_threadpool(tagger.read_table, path)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"cannot read {name}: {exc}")
     out = {"columns": [str(c) for c in table.columns]}
     if state:
@@ -215,6 +195,7 @@ async def file_columns(fid: str, name: str, state: str = ""):
 
 
 def _preview(df, n=50, clip=300):
+    df = df.drop(columns=[CONLLU], errors="ignore")
     head = df.head(n).copy()
     for c in head.columns:
         if head[c].dtype == object:
@@ -237,13 +218,18 @@ def _tag(body, **extra):
         cwd = files.dir(parent["files"])
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    if (
-        cfg["variants"]["source"] == "model"
-        and cfg["variants"]["model"] == checkpoint.NAME
-    ):
-        path = checkpoint.cached_checkpoint()
+    pref = body.get("device") or "auto"
+    if pref not in device.CHOICES:
+        raise HTTPException(
+            status_code=400, detail=f"device: {', '.join(device.CHOICES)}"
+        )
+    worker = body.get("remote") or {}
+    if worker.get("url"):
+        return parent, cfg, *_tag_remote(parent, cfg, cwd, worker, pref, extra)
+    if demo_model := _demo_model(cfg):
+        path = demo_model.cached_checkpoint()
         if path is None:
-            raise HTTPException(status_code=503, detail=checkpoint.MISSING)
+            raise HTTPException(status_code=503, detail=demo_model.MISSING)
         extra["checkpoint_path"] = str(path)
     t0 = time.time()
     try:
@@ -254,6 +240,7 @@ def _tag(body, **extra):
                 "cfg": cfg,
                 "cwd": str(cwd),
                 "models_root": str(store["models"].root),
+                "device": pref,
                 **extra,
             },
         )
@@ -262,9 +249,115 @@ def _tag(body, **extra):
     return parent, cfg, out, round(time.time() - t0, 1)
 
 
+def _tag_remote(parent, cfg, cwd, worker, pref, extra):
+    """_tag_remote runs the tagger on a worker; speaker sheets merge here, so files never leave this server."""
+    v = cfg["variants"]
+    if v["source"] == "model" and not _demo_model(cfg):
+        raise HTTPException(
+            status_code=400,
+            detail="Remote workers run word lists and the demo models. Run uploaded models on this computer.",
+        )
+    sent = {**cfg, "metadata": {"file": "", "key": ""}}
+    rid = cancel.current.get()
+    t0 = time.time()
+    try:
+        slots, report = remote.run(
+            worker["url"],
+            worker.get("token") or "",
+            store["states"].frame(parent["id"], "docs"),
+            sent,
+            preview=extra.get("preview", 0),
+            device=pref,
+            progress_path=str(jobs.progress_file(rid)) if rid else "",
+        )
+        slots, missing = tagger.add_metadata(slots, cfg, cwd)
+    except remote.RemoteError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    report = {**report, "worker": worker["url"]}
+    if missing:
+        report["metadata_missing"] = missing[:20]
+    return (slots, report), round(time.time() - t0, 1)
+
+
+@app.post("/api/worker/test")
+async def worker_test(body: dict = Body(...)):  # noqa: B008
+    """worker_test checks that this server can reach a worker with the given URL and token."""
+    try:
+        return await run_in_threadpool(
+            remote.health, body.get("url") or "", body.get("token") or ""
+        )
+    except remote.RemoteError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/worker/bundle.zip")
+async def worker_bundle():
+    """worker_bundle zips the worker source for the Colab worker notebook."""
+    return Response(
+        worker.bundle(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="worker-bundle.zip"'},
+    )
+
+
+@app.get("/api/colab/status")
+async def colab_status():
+    """colab_status reports CLI install, Google sign-in, and the Colab worker."""
+    return await run_in_threadpool(colab.status)
+
+
+def _colab(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/colab/login")
+async def colab_login():
+    """colab_login starts Google sign-in through the Colab CLI; returns the page to open."""
+    return await run_in_threadpool(_colab, colab.login)
+
+
+@app.post("/api/colab/code")
+async def colab_code(body: dict = Body(...)):  # noqa: B008
+    """colab_code passes the code Google showed to the waiting sign-in."""
+    return await run_in_threadpool(_colab, colab.code, body.get("code") or "")
+
+
+@app.post("/api/colab/start")
+async def colab_start(body: dict = Body({})):  # noqa: B008
+    """colab_start rents a Colab machine and starts a worker on it; poll status."""
+    gpu = body.get("gpu", "T4")
+    return await run_in_threadpool(_colab, colab.start, gpu)
+
+
+@app.post("/api/colab/stop")
+async def colab_stop():
+    """colab_stop releases the Colab machine."""
+    return await run_in_threadpool(_colab, colab.stop)
+
+
 def _run_model(body):
     states = store["states"]
     parent, cfg, (slots, report), seconds = _tag(body)
+    t0 = time.time()
+    rid = cancel.current.get()
+    if rid:
+        jobs.progress_file(rid).write_text(
+            json.dumps({"stage": "Reading column names"})
+        )
+    cands = analysis.trend_candidates(
+        analysis.view(tagger.plain_columns(slots)), cfg["variants"]["zero"]
+    )
+    # Judged now so Analysis suggestions open without loading the name model.
+    time_cols = colnames.time_like(cands) if cands else set()
+    cancel.check()
+    seconds = round(seconds + time.time() - t0, 1)
     frames = {"slots": slots}
     meta = states.put(
         frames,
@@ -275,6 +368,7 @@ def _run_model(body):
         report=report,
         seconds=seconds,
         versions=_versions(),
+        **({} if time_cols is None else {"time_columns": sorted(time_cols)}),
     )
     return {
         "state": meta["id"],
@@ -296,7 +390,16 @@ def _preview_model(body):
     _, _, (slots, report), seconds = _tag(body, preview=PREVIEW_SLOTS)
     cols = [
         c
-        for c in ("doc", "left", "slot", "right", "variant", "lemma", "upos", "deprel")
+        for c in (
+            "doc",
+            "left",
+            "slot",
+            "right",
+            "variant",
+            "lemma",
+            "part_of_speech",
+            "relation",
+        )
         if c in slots.columns
     ]
     return {
@@ -307,13 +410,13 @@ def _preview_model(body):
 
 
 @app.post("/api/model/preview")
-async def model_preview(body: dict = Body(...)):
+async def model_preview(body: dict = Body(...)):  # noqa: B008
     """model_preview runs the settings on the first sentences only and returns up to 40 eligible tokens in context."""
     return await run_in_threadpool(_preview_model, body)
 
 
 @app.post("/api/model/run")
-async def model_run(body: dict = Body(...)):
+async def model_run(body: dict = Body(...)):  # noqa: B008
     """model_run finds eligible tokens and assigns variants in the docs of state with config."""
     return await run_in_threadpool(_run_model, body)
 
@@ -330,7 +433,8 @@ async def config_default():
 
 @lru_cache(maxsize=8)
 def _slots(sid):
-    return store["states"].frame(sid, "slots")
+    # states saved before the column rename still carry Stanza names
+    return analysis.view(tagger.plain_columns(store["states"].frame(sid, "slots")))
 
 
 @app.get("/api/analysis/factors")
@@ -356,8 +460,24 @@ async def analysis_factors(state: str):
     }
 
 
+@app.get("/api/analysis/recommend")
+async def analysis_recommend(state: str):
+    """analysis_recommend lists suggested analyses in standard variationist order, each with kind, params, and reason."""
+    df = await run_in_threadpool(_slots, state)
+    meta = store["states"].meta(state)
+    zero = (meta.get("config") or {}).get("variants", {}).get("zero") or "zero"
+    # review states inherit the judgment of the model run they correct
+    while "time_columns" not in meta and meta.get("parent"):
+        meta = store["states"].meta(meta["parent"])
+    cols = meta.get("time_columns")
+    steps = await run_in_threadpool(
+        analysis.recommend, df, zero, None if cols is None else set(cols)
+    )
+    return {"steps": steps}
+
+
 @app.post("/api/analysis/{kind}")
-async def analysis_run(kind: str, body: dict = Body(...)):
+async def analysis_run(kind: str, body: dict = Body(...)):  # noqa: B008
     """analysis_run computes one analysis (tables, charts, text) from the stored token table."""
     if kind not in analysis.KINDS:
         raise HTTPException(
@@ -372,7 +492,7 @@ async def analysis_run(kind: str, body: dict = Body(...)):
         }
     except analysis.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=400,
             detail=f"analysis failed ({type(exc).__name__}: {exc}); try other factors or filters",
@@ -380,7 +500,7 @@ async def analysis_run(kind: str, body: dict = Body(...)):
 
 
 @app.post("/api/review/rows")
-async def review_rows(body: dict = Body(...)):
+async def review_rows(body: dict = Body(...)):  # noqa: B008
     """review_rows pages through the tokens of a model run (or its review) in context; edits, if sent, drive the "edited" filter."""
     return await run_in_threadpool(
         review.rows,
@@ -395,7 +515,7 @@ async def review_rows(body: dict = Body(...)):
 
 
 @app.post("/api/review/save")
-async def review_save(body: dict = Body(...)):
+async def review_save(body: dict = Body(...)):  # noqa: B008
     """review_save stores the corrected token table as a child state of the model run; Analysis can use it."""
     meta = await run_in_threadpool(
         review.save,
@@ -422,7 +542,7 @@ async def frame_csv(sid: str, name: str):
     frame = "slots" if name == "tokens" else name
     df = await run_in_threadpool(store["states"].frame, sid, frame)
     if name == "tokens":
-        headers = {"slot": "token", "slot_at": "token_offset"}
+        headers = {"doc": "document", "slot": "token", "slot_at": "token_offset"}
         occupied = set(df.columns) - headers.keys()
         for column, label in headers.items():
             while label in occupied:
@@ -475,7 +595,7 @@ def _download_language(lang):
             processors=LANGUAGE_PROCESSORS,
             verbose=False,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         try:
             stanza.download(
                 lang,
@@ -483,7 +603,7 @@ def _download_language(lang):
                 processors="tokenize,pos,lemma,depparse",
                 verbose=False,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             raise HTTPException(
                 status_code=400, detail=f"could not download parser for {lang!r}: {exc}"
             )
@@ -498,17 +618,23 @@ async def language_download(lang: str):
     return await languages()
 
 
-def _spanish_model_info(path):
+def _demo_model(cfg):
+    variants = cfg["variants"]
+    if variants["source"] == "model" and variants["model"] == checkpoint.NAME:
+        return checkpoint
+    return None
+
+
+def _demo_model_info(model, path, weights):
+    config = json.loads((path / "config.json").read_text(encoding="utf-8"))
     return {
-        "name": checkpoint.NAME,
-        "architecture": "XLM-RoBERTa Large",
-        "labels": ["INT"],
-        "mb": round((path / "model.pt").stat().st_size / 2**20, 1),
-        "repo_id": checkpoint.REPO,
-        "revision": checkpoint.REVISION,
-        "language": "es",
-        "builtin": True,
-        "description": "Predicts adjective and adverb tokens and their intensifiers directly.",
+        "name": model.NAME,
+        "architecture": config["model_type"],
+        "labels": [model.LABEL],
+        "mb": round((path / weights).stat().st_size / 2**20, 1),
+        "repo_id": model.REPO,
+        "revision": model.REVISION,
+        "language": model.LANGUAGE,
     }
 
 
@@ -517,12 +643,12 @@ async def models_list():
     models = await run_in_threadpool(store["models"].list)
     if path := checkpoint.cached_checkpoint():
         models = [model for model in models if model["name"] != checkpoint.NAME]
-        models.append(_spanish_model_info(path))
+        models.append(_demo_model_info(checkpoint, path, "model.pt"))
     return {"models": models}
 
 
 @app.post("/api/models/upload")
-async def models_upload(file: UploadFile = File(...), name: str = Form("")):
+async def models_upload(file: UploadFile = File(...), name: str = Form("")):  # noqa: B008
     """models_upload adds a zipped model folder (as saved by the training notebook); it appears in the variant model list."""
     data = await file.read()
     return await run_in_threadpool(
@@ -533,7 +659,7 @@ async def models_upload(file: UploadFile = File(...), name: str = Form("")):
 
 
 @app.post("/api/models/import")
-async def models_import(body: dict = Body(...)):
+async def models_import(body: dict = Body(...)):  # noqa: B008
     repo_id = body.get("repo_id")
     name = body.get("name") or None
     revision = body.get("revision") or None
@@ -547,7 +673,7 @@ async def models_import(body: dict = Body(...)):
                 f"This checkpoint requires revision {checkpoint.REVISION}."
             )
         path = await _download_spanish_model()
-        return _spanish_model_info(path)
+        return _demo_model_info(checkpoint, path, "model.pt")
     return await run_in_threadpool(store["models"].import_hf, repo_id, name, revision)
 
 
@@ -567,25 +693,21 @@ async def models_download(name: str):
     )
 
 
-DemoStudy = Literal["english", "spanish"]
-
-
-def _demo_root(study):
-    return DEMO_DIR / "spanish" if study == "spanish" else DEMO_DIR
+DemoStudy = Literal["english", "spanish", "french"]
 
 
 def _demo_files(study):
-    root = _demo_root(study) / "data"
+    root = DEMO_DIR / study / "data"
     return [
         (f.relative_to(root).as_posix(), f.read_bytes())
         for f in sorted(root.rglob("*"))
-        if f.is_file() and f.relative_to(root).parts[0] != "train"
+        if f.is_file()
     ]
 
 
 @app.get("/api/demo/config")
 async def demo_config(study: DemoStudy = "english"):
-    return json.loads((_demo_root(study) / "config.json").read_text(encoding="utf-8"))
+    return json.loads((DEMO_DIR / study / "config.json").read_text(encoding="utf-8"))
 
 
 async def _download_spanish_model():
@@ -606,28 +728,33 @@ async def demo_load(study: DemoStudy = "english"):
 
 @app.get("/api/demo/files/{path:path}")
 async def demo_file(path: str, study: DemoStudy = "english"):
-    root = (_demo_root(study) / "data").resolve()
+    root = (DEMO_DIR / study / "data").resolve()
     f = (root / path).resolve()
-    if (
-        not f.is_relative_to(root)
-        or not f.is_file()
-        or f.relative_to(root).parts[0] == "train"
-    ):
+    if not f.is_relative_to(root) or not f.is_file():
         raise HTTPException(status_code=404, detail="no such demo file")
     return FileResponse(f)
 
 
 @app.get("/api/demo/sources")
 async def demo_sources(study: DemoStudy = "english"):
-    return FileResponse(_demo_root(study) / "sources.txt", media_type="text/plain")
+    return FileResponse(DEMO_DIR / study / "sources.txt", media_type="text/plain")
 
 
 @app.get("/api/demo/train.ipynb")
 async def demo_notebook():
     return FileResponse(
-        DEMO_DIR / "train.ipynb",
+        NOTEBOOK_DIR / "train.ipynb",
         media_type="application/x-ipynb+json",
         filename="train.ipynb",
+    )
+
+
+@app.get("/api/demo/worker.ipynb")
+async def demo_worker_notebook():
+    return FileResponse(
+        NOTEBOOK_DIR / "worker.ipynb",
+        media_type="application/x-ipynb+json",
+        filename="worker.ipynb",
     )
 
 
@@ -636,7 +763,7 @@ async def demo_train_data():
     """demo_train_data zips the training records the demo notebook asks for."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted((DEMO_DIR / "data" / "train").iterdir()):
+        for f in sorted((DEMO_DIR / "spanish" / "train").iterdir()):
             z.write(f, f"train/{f.name}")
     return Response(
         buf.getvalue(),

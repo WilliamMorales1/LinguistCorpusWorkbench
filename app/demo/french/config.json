@@ -1,0 +1,36 @@
+{
+  "language": "fr",
+  "slots": {
+    "head_feats": [
+      "VerbForm=Fin"
+    ],
+    "lemmas": [
+      "pas",
+      "jamais",
+      "rien",
+      "personne",
+      "plus"
+    ]
+  },
+  "variants": {
+    "source": "words",
+    "words": [
+      "ne",
+      "n'"
+    ],
+    "before": 3,
+    "side": "before",
+    "scope": "linked",
+    "on_slot": false,
+    "groups": {
+      "ne": "ne",
+      "n'": "ne"
+    },
+    "group_default": "ne"
+  },
+  "paragraphs": "line",
+  "metadata": {
+    "file": "speakers.csv",
+    "key": "doc"
+  }
+}

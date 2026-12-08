@@ -1,62 +1,244 @@
 \documentclass[11pt]{article}
-\usepackage[margin=0.85in]{geometry}
+\usepackage[margin=0.8in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
 \usepackage[hidelinks]{hyperref}
-\title{Corpus Workbench\\From Cleaned Transcripts to Variationist Statistics}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\title{Corpus Workbench\\From Cleaned Text to Variationist Statistics}
 \author{William Morales \\ CSC 4343 Final Project}
-\date{}
+\date{December 2026}
 \begin{document}
 \maketitle
 
-\section{The research workflow}
+\section{Need and users}
 
-Variationist sociolinguists study where speakers choose among forms and what predicts those choices. For adjective intensification, the envelope of variation is the set of eligible adjective contexts. Each occurrence is a token of the variable. The variant is the intensifier used there, or zero if there is none. The denominator for an intensification rate is the number of eligible tokens.
+Variationist sociolinguists study where speakers choose among forms and what predicts those choices. A study defines a variable, such as adjective intensification (\emph{muy bonito} vs.\ \emph{bonito}). Each eligible context is a token. The set of tokens is the envelope of variation. The variant is the form used at a token, and zero (no form) counts as a variant. Rates use tokens as the denominator.
 
-In my own research, the work is split across annotation, corpus search, and statistical tools. LVS and Rbrul take a coded spreadsheet. AntConc and \#LancsBox help search text. Corpus Workbench connects the coding and statistical steps through one browser interface. I expect the initial users to be a few linguists with similar workflows. Adoption depends on how much manual coding the app saves and how easily users can inspect and correct the output. I have yet to measure either with other users.
+In my own research, this work spans three tool types. Annotation tools (INCEpTION, doccano) mark spans but give no statistics. Concordancers (AntConc, \#LancsBox) search text but run no custom models or regression. LVS and Rbrul run variationist statistics but need a spreadsheet already coded by hand. Moving data between them is manual, and the hand coding takes most of the time. The tools I reviewed require separate steps for custom tagging and statistical analysis. Corpus Workbench connects these steps in one browser app for linguists who do not code.
 
 \section{Design}
 
-\begin{center}
-\begin{tabular}{@{}lp{0.72\linewidth}@{}}
+\subsection{Workflow}
+
+FastAPI assembles one browser page from six tab templates. Linguistic terms carry hover definitions. Examples live in hovers, not in visible text.
+
+\begin{xltabular}{\linewidth}{@{}lY@{}}
 \toprule
-Screen & Task \\
+Tab & Task \\
 \midrule
-Files & Upload already-cleaned documents. Confirm the parser language. Optionally join metadata by document ID. \\
-What to find & Define eligible contexts using word forms, part of speech, or dependency rules. Choose how variants are recognized. \\
-Run & Preview up to 40 tokens in context. Run the full corpus, inspect results, correct variants, and exclude ineligible tokens. \\
-Analysis & Select an outcome and filters. Compute rates, chi-square tests, logistic regression, correspondence analysis, or other summaries. Download tables and plots. \\
-Models & Import a Hugging Face token classifier or upload a model ZIP. The training notebook evaluates exact spans on development and test sets. \\
+\endhead
+Start & Load a demo: English contractions, Spanish intensifiers, or French \emph{ne} deletion. Each loads files and settings, then opens Run. \\
+Files & Upload already-cleaned files or a ZIP. The app guesses the language. The user can override it. An optional speaker sheet matches its selected key to the document ID. \\
+What to find & Steps follow the variable definition in Tagliamonte (2012). Choose the variant source: word list or neural model. Define variants, form rules, and groups. Define the variable context: one token per variant found or per eligible word, with zero when no variant occurs. Eligible words come from part of speech, lemma, word pattern, and dependency rules. Optional rules add zero tokens. Set where the variant sits, then list don't-count cases. Settings export as JSON. \\
+Run & Plain summary of files and settings. Choose Auto, CPU, GPU, or Remote GPU. Preview 40 tokens in context, run, stop, and export CSV. A run-time estimate precedes neural runs. Review tokens: drop ineligible ones or change the variant. \\
+Analysis & Suggested analyses, then any of nine kinds with shared options: outcome, denominator, filters, binned or recoded columns. Results are tables, charts (PNG), and text. \\
+Models & List, upload or download ZIPs, import from Hugging Face, and delete registered models. Links to a Colab training notebook and BIO training data. \\
+\bottomrule
+\end{xltabular}
+
+
+\subsection{Architecture}
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=9mm, inner sep=4pt},
+  dnn/.style={box, fill=black!8},
+  arr/.style={-{Stealth[length=2mm]}, semithick},
+  node distance=6mm and 7mm]
+\node[box] (ui) {Browser\\single page};
+\node[box, right=of ui] (api) {FastAPI\\\texttt{main.py}};
+\node[box, right=of api] (job) {Model run\\child process};
+\node[box, right=of job] (store) {Stored state\\tokens + meta};
+\node[dnn, above=9mm of ui] (lid) {Language ID\\on upload};
+\node[box, above=9mm of api] (colab) {Colab GPU\\worker};
+\node[dnn, above=9mm of job] (stz) {Stanza\\parser};
+\node[dnn, above=9mm of store] (xlmr) {Neural span\\finder};
+\node[dnn, below=9mm of ui] (mini) {MiniLM\\column names};
+\node[box, below=9mm of api] (ana) {Analysis\\statistics};
+\draw[arr] (ui) -- (api);
+\draw[arr] (api) -- (job);
+\draw[arr] (job) -- (store);
+\draw[arr] (stz) -- (job);
+\draw[arr] (xlmr) -- (job.north east);
+\draw[arr] (api.north west) -- (lid);
+\draw[arr] (api.south west) -- (mini);
+\draw[arr, dashed] (api) -- node[right, font=\scriptsize]{tunnel} (colab);
+\draw[arr] (store) |- (ana);
+\draw[arr] (ana) -- (api);
+\end{tikzpicture}
+\end{center}
+
+One Docker service runs FastAPI and serves the page. Shaded boxes are neural networks. Corpus readers handle plain text, Markdown, DOCX, PDF, HTML, ELAN, TextGrid, CHAT, SRT/VTT, CoNLL-U, and TEI. Speaker sheets use CSV, TSV, or Excel. Tables and JSON can also be used to prepare model training data. Corpus readers produce a document table with one row per document. The parser settings can reuse annotations from CoNLL-U files.
+
+A model run starts a child Python process. The child has a 6 GB memory cap on CPU. Stop kills it, and a progress file feeds the progress bar and time estimate. The child parses with Stanza or reuses CoNLL-U annotations. It applies the token and variant rules. The tagger links word-list matches or neural spans to eligible tokens using the configured search window and scope. Rules can also add zero tokens: words that match but have no variant in reach.
+
+The run writes one row per token. Each row holds the variant, variant group, parser columns (part of speech, relation, features, head, neighboring words), and joined speaker data. Each run saves a state: gzipped token table plus metadata (parent, files, settings, report, run time, package versions). A saved review creates a child state. Analysis reads the stored table, so a new filter or chart never reruns a model.
+
+\subsection{Neural models}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Model & Task in the app \\
+\midrule
+Stanza (en, es, fr; BiLSTM) & Tokenize, tag part of speech, lemmatize, and parse dependencies. Rules for tokens read these columns. \\
+Stanza langid (character BiLSTM) & Guess document language at upload. Samples up to 30 chunks with at least 20 letters each. A guess requires more than half to agree. \\
+XLM-R Large with a pointer head (2.25 GB) & Supplies intensifier spans and extra factors (double intensifier, adjective type, negator, noun, verb) in the Spanish demo. Stanza and the preset define eligible adjectives. The Models tab also accepts compatible Hugging Face token classifiers. \\
+Multilingual MiniLM & Decide whether a numeric column means age, year, date, or period, to suggest a trend chart. Cosine similarity to English anchors, threshold .55. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Stanza English, Spanish, and French, langid, and MiniLM are baked into the image (8.15 GB). The Spanish checkpoint is pinned to one Hugging Face revision and downloads on first use into the data volume. Other models come from the Models tab.
+
+\paragraph{Compute.} Device is Auto, CPU, GPU, or Remote GPU. The GPU compose file installs CUDA PyTorch. Remote GPU signs in to Google through the Colab CLI and starts a worker on a T4, L4, or A100, subject to availability. The worker supports word lists and the Spanish demo model through a bearer-token-protected Cloudflare tunnel. The server sends document text and tagger settings to the worker. Speaker-sheet joins, saved states, and analysis run locally. Stop and progress pass through the tunnel.
+
+\subsection{Analysis}
+\label{sec:analysis}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Kind & Output \\
+\midrule
+Summary & N, variant count, rate. \\
+Rates & Rate by one or two factors, bar chart. \\
+Variants & Variant or group shares by factor. \\
+Chi-square & Contingency table, $\chi^2$, Cram\'er's $V$, expected-count check. \\
+Logistic regression & Coefficients, odds ratios, and per-factor tests. Clustered fits use Wald tests. Other fits use likelihood-ratio tests. \\
+Speakers & Per-speaker rates and N. \\
+Trend & Rate over a numeric or binned column. \\
+Collocates & Rates and counts by lemma or neighbor word. \\
+Correspondence analysis & Biplot of variants against a factor, $\chi^2$ test. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Rate charts wrap long labels and split dense plots across a shared scale. Charts render Chinese and Japanese labels.
+
+Suggestions start with the overall rate and include variant shares when applicable. The chi-square screen flags knockouts and sparse cells, then suggests a rate chart for the factor with the smallest $p$-value. Up to six factors with $p<.05$ and without knockouts enter regression. Clustered errors require at least 20 groups and at least twice as many groups as fitted coefficients. Suggestions can also include speaker rates and a trend. With no zero tokens, the outcome is the most common variant group if multiple groups exist, or the most common variant.
+
+\subsection{Source layout}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Path & Contents \\
+\midrule
+\texttt{app/*.py} & Routes, tagger, analysis, review, state store, file intake, model registry, remote worker. \\
+\texttt{app/plugins/readers/} & One module per file format family. \\
+\texttt{app/static/} & Page shell, tab templates, JavaScript, CSS. \\
+\texttt{app/demo/<study>/} & Settings, sources, and data for each demo. \\
+\texttt{app/notebooks/} & Training and Colab worker notebooks. \\
+\texttt{tests/} & Pytest, browser smoke script, evaluation scripts, development cases. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Validation}
+\label{sec:val}
+
+\subsection{Automated tests}
+
+Pytest ran in the development container with a temporary data directory: 79 passed, 6 skipped, 0 failed (7 min). Five skips are the opt-in development cases below. One Colab test skips when the real CLI is installed.
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+File & Checks \\
+\midrule
+\texttt{test\_readers} & All formats, ZIP expansion, unsafe paths, speaker prefixes. \\
+\texttt{test\_tagger} & Token rules, variants, window and scope, zero tokens, forms, CoNLL-U reuse. \\
+\texttt{test\_analysis} & Each kind, filters, derived columns, suggestions. \\
+\texttt{test\_api} & Upload, run, preview, review, states, CSV, models, demos. \\
+\texttt{test\_store} & State save, load, provenance, pruning. \\
+\texttt{test\_cancel} & Stop kills the child and returns 499. \\
+\texttt{test\_worker} & Token guard, remote run, bundle contents. \\
+\texttt{test\_colab} & Colab CLI login, start, stop (CLI faked). \\
+\texttt{test\_langid} & Language guess and no-guess cases. \\
+\texttt{test\_colnames} & Time-column judgments. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A headless Chromium script (\texttt{tests/ui\_smoke.mjs}) drives the real page. It checks upload with language detection and speaker metadata, a word-list run, settings JSON, demo preview, Stop, progress, demo runs, token review, analysis cards, and the Models tab. It passed against a fresh container of the final image, including the first-use checkpoint download.
+
+\subsection{Demo results}
+
+All three ran on CPU in a fresh container of the final image. Counts are parser candidates before review.
+
+\paragraph{English contractions.} 24 GUM documents: 8 conversations, 8 fiction, 8 textbook. The preset finds auxiliary plus negator pairs (\emph{don't}, \emph{do not}). It found 141 tokens in 137 s. Contracted share: conversation 56/65 (86.2\%), fiction 37/55 (67.3\%), textbook 3/21 (14.3\%). Across genres, 58/72 \emph{do} and 10/29 \emph{be} tokens were contracted.
+
+\paragraph{Spanish adjective intensification.} 24 interview excerpts from Cali, Cartagena, Medell\'in, and Tunja. Eligible tokens are Stanza-tagged adjectives after a 132-entry exclusion list. The tagger looks for a predicted intensifier within two words before each adjective. It found 721 adjectives, 147 intensified (20.4\%), 119 with \emph{muy}, in 225 s.
+
+\paragraph{French \emph{ne} deletion.} 32 Paris Stories recordings (UD French-ParisStories). Each negator (\emph{pas}, \emph{jamais}, \emph{rien}, \emph{personne}, \emph{plus}) with a finite head is a token. The variant is \emph{ne} or \emph{n'}, or zero. It found 185 tokens, 14 with \emph{ne} (7.6\%), in 96 s.
+
+An earlier Spanish preset (1,199 tokens, 158 intensified) matched exactly between CPU and a Colab T4 worker: 167.1 s on CPU, 27.0 s on the T4 with a cached checkpoint. A Stop check over the tunnel returned HTTP 499 and killed the worker child.
+
+\subsection{Model quality}
+
+\begin{itemize}
+\setlength{\itemsep}{0pt}
+\item XLM-R checkpoint, held-out test set: F1 .965 for host detection and .977 for intensifier identification (\href{https://huggingface.co/Hydragon123/spanish-intensifier-tagger/blob/429b8b1ba38d52a0469732111c68e9bc828d3331/metrics.json}{published metrics}). These scores describe the checkpoint task. The app's adjective rules and search window also affect the demo output. Some demo excerpts overlap the development corpus.
+\item Spanish linking rule on 473 gold rows: intensifier F1 .943--.959 across window and dependency variants. Bare phrases understate the model (intensifier recall .826 bare, .953 in context).
+\item Earlier ALBERT tagger on 500 gold rows: exact-span P .813, R .926, F1 .866. Rules alone: F1 .905. The ALBERT model learned from rule output and could not beat it.
+\item Tokenizer A/B on 500 gold rows: regex host F1 .964, Stanza .965. Stanza took 2,311 s on a T4; regex took 0.1 s.
+\item Training notebook on the shipped BIO splits (111/39/62 sentences): development F1 .87--.93, test .77--.80 across runs.
+\item Language ID: about 4 s to load, 0.1 s for 10 chunks, 390 MB peak. The current upload detector abstains when the text has too few letters.
+\end{itemize}
+
+\subsection{Other variables}
+
+To test generality, I built development cases from UD gold trees. The goal was to replicate published variables as a sociolinguist with no UD knowledge would. The English future case covers \emph{will}, \emph{'ll}, \emph{going to}, and \emph{gonna}. A case passes if per-document variant counts agree at $\geq .85$ and the variant rate is within 5 points.
+
+\begin{center}
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+Case & Gold & App & Agreement & Main error \\
+\midrule
+English future & 362 & 380 & .926 & Pass; extra \emph{gonna} \\
+English relativizer & 757 & 801 & .905 & Pass; extra zero and \emph{which} \\
+English quotative & 54 & 91 & .440 & Direct vs.\ indirect speech \\
+French \emph{ne} deletion & 187 & 185 & .909 & Pass \\
+Japanese \emph{ra}-nuki & 21 & 22 & .955 & Pass \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-One Docker service runs FastAPI and serves the browser interface. Readers extract text from files such as plain text, Word documents, ELAN, and TextGrid. For a general study, Stanza supplies tokenization, part of speech, lemmas, and dependencies. The worker applies a word list or spans from a transformer token classifier.
+Four of five cases passed on the final code (22 min on CPU). On December 2, one passed. Tighter token rules raised agreement for English future (.830 to .926), French (.567 to .909), and Japanese (.810 to .955). Quotatives still fail: the app finds 9 of 21 \emph{be like} tokens and over-counts \emph{say} and \emph{go}. I tuned the rules against these cases, so the scores show what the settings can express, not accuracy on unseen variables.
 
-\paragraph{English contractions.} The preset uses Stanza to locate auxiliary--negator pairs such as \emph{don't} and \emph{do not} in 24 GUM documents. The sample includes eight conversations, eight fiction texts, and eight textbook texts. Researchers review candidates for contexts that allow both forms. The demo compares rates and variant shares by genre and auxiliary.
+With an earlier build, a novice-style run on 7 of my own transcripts (62k characters) took 105--124 s on CPU. It found 504 tokens, 111 (22.0\%) with a variant.
 
-\paragraph{Spanish intensifiers.} The preset uses 24 cleaned interview excerpts from Cali, Cartagena, Medellín, and Tunja. After Stanza tokenizes the text, the full XLM-R Large checkpoint predicts eligible adjectives and adverbs and assigns intensifiers with its own prediction heads. The demo adds chi-square and logistic regression tables, speaker rates, a birth-year trend, lemma collocates, and correspondence analysis. The app includes source notes and the \href{https://huggingface.co/Hydragon123/spanish-intensifier-tagger}{model card}.
+\subsection{How to check}
 
-The worker writes one row per eligible token, with its variant, linguistic factors, and joined metadata. Each run saves data and provenance, including settings and package versions. A saved review creates a child state. Analysis reads the selected state's stored token table, so a new filter or chart needs no model run. The UI offers a CSV export. The image includes both parsers. The longer Spanish demo downloads the pinned 2.25 GB checkpoint on first use and caches it on the data volume. The app includes both demo corpora and the optional BIO training example.
-
-\section{Validation}
-
-\begin{itemize}
-\item Pytest passed 55 checks, with five optional cases skipped. Coverage includes readers, variant rules, analysis, state, API behavior, and cancellation.
-\item Chromium verified uploads, settings, both demos, cancellation, token review, and analysis. A fresh Docker image downloaded the Spanish checkpoint once and reused the cached copy.
-\item Stanza found 141 candidates across 24 documents. The contracted share was 56/65 (86.2\%) in conversation, 37/55 (67.3\%) in fiction, and 3/21 (14.3\%) in textbooks. Across genres, 58/72 \emph{do} tokens and 10/29 \emph{be} tokens were contracted. These counts describe the preset's parser candidates.
-\item The Spanish demo found 1,199 candidate tokens, 158 with an intensifier (13.2\%). Regression used 24 speaker clusters. Both chi-square tables met the expected-count threshold. The checkpoint's separate test set reports F1 of .965 for host detection and .977 for intensifier identification. Some demo excerpts come from the development corpus. \href{https://huggingface.co/Hydragon123/spanish-intensifier-tagger/blob/429b8b1ba38d52a0469732111c68e9bc828d3331/metrics.json}{Published test metrics}.
-\item On the supplied splits, the optional BIO notebook produced development F1 of .87--.93 and test F1 of .77--.80.
-\end{itemize}
-
-Run \verb|docker compose up --build|, then open port 8000. Choose \emph{English contractions demo} or \emph{Spanish intensifiers demo} on Start, or upload your own files. Run the model, inspect the tokens, and select \emph{Show demo results} in Analysis. The repository contains the API and browser test scripts under \texttt{tests/}.
+Run \verb|docker compose up --build| and open port 8000. On Start, choose a demo (French is the fastest). Run it, review a few tokens, then open Analysis and pick a suggested analysis. The README lists the pytest and Chromium commands. Allow several minutes for each.
 
 \section{Reflection}
 
-The first version exposed Python and more statistical options. Forms made the workflow easier to explain. Preview and review let linguists check the envelope before interpreting a rate. A good classifier can yield a biased rate if the denominator includes ineligible contexts.
+\paragraph{Development.} The first version was a notebook-style app with Python cells, a sandbox, and an R sidecar. It worked for me but not for the intended users. I removed the code cells and rebuilt it as forms. Forms forced me to name every setting in a linguist's terms. Later passes cut interface text from 1,489 to 636 words and moved examples into hovers. The biggest design lesson: a good classifier still gives a biased rate if the envelope includes ineligible contexts. Preview and review exist for that reason.
 
-The Spanish tagger learned from rule-generated labels followed by hand corrections. Errors or preferences in those labels can carry into predictions. Its host and intensifier predictions still need review, especially before applying it to other Spanish corpora. The English demo uses syntax to propose candidates, and reviewers decide which contexts allow a contraction.
+\paragraph{Model capability.} Stanza is good enough to propose tokens. It is not good enough to define an envelope alone. Four development cases passed after I tightened the token rules. The quotative case fails because the parser cannot reliably tell quoting from reporting. The token classifier was the larger change. The ALBERT model trained on rule labels learned the rules' errors and stalled at .866. XLM-R Large trained on hand-corrected labels reached .965/.977 on its test set. Its labels still carry my annotation choices, so other Spanish corpora need review. The earlier Spanish preset ran about six times faster on a cached T4 than on the dev CPU. The Colab worker gives users a way to run the model without a local GPU.
 
-Only one of five optional development cases met both the count-agreement and rate-error thresholds on December 2. Speaker clustering requires at least 20 groups. The regression uses fixed coefficients. Model evaluation and annotation require external tools. A study with target users remains open.
+\paragraph{How well the app delivers.} A user can go from cleaned files to a regression table without code, and every result traces back to settings and versions. The demos exercise three designs: one token per variant found (English), eligible words with a neural model (Spanish), and eligible words with a word list and zero (French). The development cases show how much the results depend on the token rules and the parser. Variables that depend on meaning need review.
+
+\paragraph{Test completeness.} The automated tests cover the main workflow and individual reader, tagger, analysis, and worker behavior. Separate evaluations measure model quality. The local NVIDIA Compose setup remains untested. Colab CLI tests use a fake CLI, and earlier live runs tested the tunnel. No user study has been done.
+
+\paragraph{Limitations.}
+\begin{itemize}
+\setlength{\itemsep}{0pt}
+\item Parser errors become token errors. Review fixes them by hand.
+\item Regression has fixed effects only; no mixed models.
+\item The app can import trained models. The optional Colab notebook trains on BIO labels. Creating training labels requires an external tool.
+\item Only English, Spanish, and French parsers ship in the image. Others download from Files.
+\item One Colab worker per server. Free Colab sessions time out.
+\item Short samples can leave the corpus language unset.
+\end{itemize}
+
+\paragraph{Choosing demos.} I also built Japanese and Chinese metaphor demos, then removed both. The metaphor demo repeated the neural tagging that the Spanish demo already shows. Each remaining demo shows a different design.
+
+\paragraph{What I learned.} On the market side, linguists already have tools for each step; the gap is between them. On the model side, label quality bounded F1 more than model size did, until the labels were fixed. Then model size and GPU access mattered.
 
 \end{document}

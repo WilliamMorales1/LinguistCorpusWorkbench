@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import ClassVar
 
 from app.plugins.readers._util import decode, doc
 
@@ -13,7 +14,7 @@ class ConlluReader:
     name = "conllu"
     version = "1"
     extensions = (".conllu",)
-    options = {
+    options: ClassVar[dict[str, str]] = {
         "split": "newdoc (default: one doc per `# newdoc`, else file) | file | sentence"
     }
 
@@ -36,9 +37,10 @@ class ConlluReader:
                 sent.append(cols)
 
     def lay_out(self, comments, rows, offset):
-        """lay_out returns one sentence's surface text and its word rows with offsets; MWT words share the token span."""
+        """lay_out returns one sentence's surface text, its word rows with offsets (MWT words share the token span), and a CoNLL-U block with sentence-relative offsets."""
         given = comments.get("text")
         out, pieces, pos, mwt_end, span = [], [], 0, 0, None
+        block = []
         for c in rows:
             ident = c[0]
             if "." in ident:
@@ -46,6 +48,7 @@ class ConlluReader:
             word = "-" not in ident
             if word and int(ident) <= mwt_end:
                 out.append(self.row(c, span))
+                block.append(c)
                 continue
             form = c[1]
             if given is not None:
@@ -60,11 +63,18 @@ class ConlluReader:
                     pieces.append(" ")
                     pos += 1
             span = (offset + start, offset + start + len(form))
+            misc = [m for m in c[9].split("|") if m and m != "_"]
+            misc = [f"start_char={start}", f"end_char={start + len(form)}"] + [
+                m for m in misc if not m.startswith(("start_char=", "end_char="))
+            ]
+            block.append([*c[:9], "|".join(misc)])
             if word:
                 out.append(self.row(c, span))
             else:
                 mwt_end = int(ident.split("-")[1])
-        return (given if given is not None else "".join(pieces).rstrip()), out
+        surface = given if given is not None else "".join(pieces).rstrip()
+        lines = [f"# text = {surface}"] + ["\t".join(c) for c in block]
+        return surface, out, "\n".join(lines) + "\n\n"
 
     @staticmethod
     def row(c, span):
@@ -92,12 +102,13 @@ class ConlluReader:
                 groups.append(cur)
             cur["sents"].append((comments, rows))
         for gi, g in enumerate(groups, 1):
-            text, tokens = "", []
+            text, tokens, blocks = "", [], []
             for si, (comments, rows) in enumerate(g["sents"], 1):
                 if text:
                     text += "\n"
-                surface, toks = self.lay_out(comments, rows, len(text))
+                surface, toks, block = self.lay_out(comments, rows, len(text))
                 text += surface
+                blocks.append(block)
                 tokens += [[si, *t] for t in toks]
             doc_id = g["id"] or (stem if len(groups) == 1 else f"{stem}_{gi}")
             d = doc(
@@ -111,6 +122,7 @@ class ConlluReader:
                 else None,
             )
             d.tokens = tokens
+            d.raw = "".join(blocks)
             yield d
 
 

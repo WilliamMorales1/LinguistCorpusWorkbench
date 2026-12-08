@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from app.plugins.readers._util import doc
 
 
@@ -7,7 +9,7 @@ class PdfReader:
     name = "pdf"
     version = "1"
     extensions = (".pdf",)
-    options = {"per_page": "true: one document per page"}
+    options: ClassVar[dict[str, str]] = {"per_page": "true: one document per page"}
 
     def read(self, filename, data, options=None):
         import pymupdf

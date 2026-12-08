@@ -1,6 +1,5 @@
 """Model folder: one Hugging Face style folder per model under $DATA_DIR/models/<name>/, loaded by path by the tagger."""
 
-import hashlib
 import io
 import json
 import re
@@ -55,20 +54,6 @@ class Models:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-
-    def remove_legacy_demo(self):
-        folder = self.root / "es-int-albert"
-        weights = folder / "model.safetensors"
-        if (
-            folder.is_symlink()
-            or (folder / "meta.json").exists()
-            or not weights.is_file()
-        ):
-            return
-        with weights.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
-        if digest == "9f875e664be74267b404e88f69553d0505a98459398b6b63045a94d53a5d59fc":
-            shutil.rmtree(folder)
 
     def _dir(self, name):
         if not NAME_RE.match(name or ""):
@@ -142,7 +127,7 @@ class Models:
 
     def _fresh(self, name):
         if name == SPANISH_MODEL:
-            raise ModelError(f"{name!r} is reserved for the Spanish demo checkpoint")
+            raise ModelError(f"{name!r} is reserved for a demo checkpoint")
         d = self._dir(name)
         if d.exists():
             raise ModelError(f"model {name!r} exists; delete it or pick another name")

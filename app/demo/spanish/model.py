@@ -5,8 +5,9 @@ import math
 from pathlib import Path
 
 import torch
-from app.demo.spanish.checkpoint import MISSING, cached_checkpoint
 from torch import nn
+
+from app.demo.spanish.checkpoint import MISSING, cached_checkpoint
 
 token_heads = ["upos", "lemma", "host"]
 host_heads = ["bound", "adj_type", "form", "lex"]
@@ -159,7 +160,7 @@ class IntensifierTagger(nn.Module):
         return out
 
 
-def load(checkpoint_path):
+def load(checkpoint_path, device="cpu"):
     from transformers import AutoConfig, AutoModel, AutoTokenizer
 
     path = Path(checkpoint_path) if checkpoint_path else cached_checkpoint()
@@ -184,20 +185,7 @@ def load(checkpoint_path):
     )
     embeddings.token_type_ids = torch.zeros_like(embeddings.position_ids)
     tokenizer = AutoTokenizer.from_pretrained(path, add_prefix_space=True)
-    return model.eval(), tokenizer, meta
-
-
-def lemma(word, upos, rule, vocab):
-    known = vocab.get("lexicon", {}).get("lemma", {}).get(f"{word.lower()}\t{upos}")
-    if known is not None:
-        return known
-    if rule == "<unk>":
-        return word
-    if rule.startswith("="):
-        return rule[1:]
-    prefix, add_prefix, suffix, add_suffix = rule.split("|")
-    start, end = int(prefix), len(word) - int(suffix)
-    return add_prefix + word[start:end] + add_suffix if start < end else word
+    return model.to(device).eval(), tokenizer, meta
 
 
 @torch.inference_mode()
@@ -218,47 +206,48 @@ def predict(model, tokenizer, meta, words, segments):
         for pos, word in enumerate(enc.word_ids()):
             if word is not None:
                 first.setdefault(word, pos)
-        ids = torch.tensor([enc["input_ids"]])
+        device = next(model.parameters()).device
+        ids = torch.tensor([enc["input_ids"]], device=device)
         indices = range(right - left)
         output = model(
             ids,
             torch.ones_like(ids),
-            torch.tensor([[first.get(i, 0) for i in indices]]),
-            torch.tensor([[i in first for i in indices]]),
-            torch.tensor([segments[left:right]]),
+            torch.tensor([[first.get(i, 0) for i in indices]], device=device),
+            torch.tensor([[i in first for i in indices]], device=device),
+            torch.tensor([segments[left:right]], device=device),
         )
         best = {
             key: scores[0].argmax(dim=-1).tolist() for key, scores in output.items()
         }
 
-        def label(key, index):
-            return vocab[key][best[key][index]]
-
-        def pointer(key, index):
+        def pointer(key, index, best=best, left=left):
             target = best[key][index]
             return words[left + target - 1].lower() if target else ""
 
         for index in range(start - left, end - left):
-            host = label("host", index)
+            host = vocab["host"][best["host"][index]]
             if index not in first or host == "O":
                 continue
-            word = words[left + index]
-            upos = label("upos", index)
-            bound = label("bound", index)
-            intensifier = pointer("int", index)
+            bound = vocab["bound"][best["bound"][index]]
+            target = best["int"][index]
+            found = None
+            if bound != "/":
+                found = (left + index, bound)
+            elif target:
+                word = pointer("int", index)
+                found = (left + target - 1, maps["int"].get(word, word))
             double = pointer("double", index)
+            adjective = host == "ADJ"
             yield (
                 left + index,
+                found,
                 {
-                    "upos": host,
-                    "lemma": lemma(word, upos, label("lemma", index), vocab),
-                    "variant": bound
-                    if bound != "/"
-                    else maps["int"].get(intensifier, intensifier),
                     "Double intensifier": maps["double"].get(double, double),
-                    "Adjective type": label("adj_type", index) if host == "ADJ" else "",
+                    "Adjective type": vocab["adj_type"][best["adj_type"][index]]
+                    if adjective
+                    else "",
                     "Negator": pointer("neg", index),
-                    "Noun": pointer("noun", index) if host == "ADJ" else "",
+                    "Noun": pointer("noun", index) if adjective else "",
                     "Verb": pointer("verb", index),
                 },
             )

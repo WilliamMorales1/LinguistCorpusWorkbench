@@ -14,8 +14,13 @@ OUT = Path(__file__).resolve().parents[1] / "dev"
 
 
 def read(path):
+    with open(path, encoding="utf-8") as fh:
+        yield from _read(fh)
+
+
+def _read(fh):
     doc, meta, toks = None, {}, []
-    for line in open(path, encoding="utf-8"):
+    for line in fh:
         line = line.rstrip("\n")
         if line.startswith("# newdoc id"):
             doc = line.split("=", 1)[1].strip()
@@ -31,15 +36,15 @@ def read(path):
             if "-" in c[0] or "." in c[0]:
                 continue
             toks.append(
-                dict(
-                    id=int(c[0]),
-                    form=c[1],
-                    lemma=c[2],
-                    upos=c[3],
-                    feats=c[5],
-                    head=int(c[6]),
-                    deprel=c[7],
-                )
+                {
+                    "id": int(c[0]),
+                    "form": c[1],
+                    "lemma": c[2],
+                    "upos": c[3],
+                    "feats": c[5],
+                    "head": int(c[6]),
+                    "deprel": c[7],
+                }
             )
     if toks:
         yield doc, meta, toks
@@ -139,7 +144,7 @@ def en_cases(ud):
     for did, rec, genre, who, line, t, text in gum_docs(ud, spoken):
         texts[did].append(text)
         meta[did] = {"doc": did, "recording": rec, "genre": genre, "speaker": who}
-        row = lambda slot, v: {
+        row = lambda slot, v, did=did, line=line, text=text: {
             "doc": did,
             "line": line,
             "slot": slot,

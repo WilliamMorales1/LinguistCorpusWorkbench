@@ -47,7 +47,7 @@ def test_case(name, tmp_path):
     case = CASES[name]
     cfg = json.loads(json.dumps(case["config"]))
     cfg["metadata"] = {"file": "speakers.csv", "key": "doc"}
-    slots, report, _ = tagger.run(docs_of(case), cfg, HERE / case["corpus"], tmp_path)
+    slots, _ = tagger.run(docs_of(case), cfg, HERE / case["corpus"], tmp_path)
 
     gold_zero = case.get("gold_zero", "zero")
     gold = Counter()

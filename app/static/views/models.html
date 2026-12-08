@@ -18,11 +18,10 @@
           class="block text-xs"
         />
         <label class="block text-xs"
-          >Name (optional)<input
+          ><span data-note="Optional. Example: [[my-tagger]]">Name</span><input
             id="up-name"
             type="text"
             class="block w-full mt-1"
-            placeholder="my-tagger"
         /></label>
         <div class="flex gap-2 items-center">
           <button class="btn-1" type="submit">Upload</button
@@ -33,15 +32,14 @@
         <h3 class="font-semibold">Import from Hugging Face</h3>
         <p class="hint">Use a token-classification model.</p>
         <label class="block text-xs"
-          >Repo id<input
+          ><span data-note="Example: [[user/model]]">Repo id</span><input
             id="hf-repo"
             type="text"
             required
             class="block w-full mt-1"
-            placeholder="user/model"
         /></label>
         <label class="block text-xs"
-          >Name (optional)<input
+          ><span data-note="Optional.">Name</span><input
             id="hf-name"
             type="text"
             class="block w-full mt-1"

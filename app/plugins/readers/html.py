@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+from typing import ClassVar
 
 from app.plugins.readers._util import decode, doc
 
@@ -74,7 +75,7 @@ class HtmlReader:
     name = "html"
     version = "1"
     extensions = (".html", ".htm", ".xhtml")
-    options = {}
+    options: ClassVar[dict[str, str]] = {}
 
     def read(self, filename, data, options=None):
         p = _Text()

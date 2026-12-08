@@ -1,4 +1,5 @@
 """Plugin discovery: every module or subpackage under app/plugins/<kind>/ may export PLUGINS."""
+
 import importlib
 import pkgutil
 

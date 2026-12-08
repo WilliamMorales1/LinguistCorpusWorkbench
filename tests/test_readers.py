@@ -2,9 +2,9 @@ import io
 import zipfile
 
 import pytest
+
 from app.corpus import filename_meta, read_files
 from app.plugins import discover
-
 from tests.fixtures.make_mixed import EN, ES, build
 
 READERS = {ext: cls() for cls in discover("readers") for ext in cls.extensions}

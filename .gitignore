@@ -1,3 +1,14 @@
 report/*.pdf
+!report/report.pdf
+.ruff_cache/
 **/__pycache__/
 .build*
+report/*.aux
+report/*.log
+report/*.nav
+report/*.out
+report/*.snm
+report/*.toc
+/data/
+!README.md
+*.md

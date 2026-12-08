@@ -10,9 +10,13 @@ import pandas as pd
 
 from app.demo.spanish.checkpoint import NAME as SPANISH_MODEL
 
+# hidden docs column: the file's own parse, used when the parser option `from_file` is on
+CONLLU = "_conllu"
+
 DEFAULT = {
     "language": "en",
-    "parser": {"pos": True, "depparse": True},
+    # from_file: CoNLL-U documents keep their own annotation instead of being re-parsed
+    "parser": {"pos": True, "depparse": True, "from_file": False},
     # mode "words": slots are parser words matching the rules; "variants": every variant match is a slot
     "slots": {
         "mode": "words",
@@ -27,10 +31,12 @@ DEFAULT = {
         "head_deprel": [],
         "head_feats": [],
         "has_dependent": [],
+        # mode "variants" only: words matching these token rules with no variant in reach are zero tokens
+        "zero": {},
     },
     # side: before / after / both; scope: "window" (nearby words), "dependents" (of the slot), "linked" (dependent, head, or sibling)
     "variants": {
-        "source": "words",
+        "source": "model",
         "model": "",
         "labels": [],
         "words": [],
@@ -79,6 +85,9 @@ def merge_config(cfg):
             out[k].update(v)
         else:
             out[k] = v
+    given = (cfg or {}).get("variants")
+    if isinstance(given, dict) and "source" not in given and given.get("words"):
+        out["variants"]["source"] = "words"
     if isinstance(out["parser"], dict) and out["parser"]["pos"] is False:
         out["parser"]["depparse"] = False
     return out
@@ -86,7 +95,9 @@ def merge_config(cfg):
 
 def words_list(value):
     if isinstance(value, str):
-        value = re.split(r"[\n,]", value)
+        # Same rules as the UI box: "\," is a literal comma, "\\" a literal backslash.
+        parts = re.findall(r"(?:\\[,\\]|[^,\n])*", value)
+        value = [re.sub(r"\\([,\\])", r"\1", w) for w in parts]
     return [w.strip() for w in value or [] if w and w.strip()]
 
 
@@ -135,13 +146,16 @@ def expand_word_span(text, start, end):
 class ModelSpans:
     """ModelSpans gives character spans a token-classification model labels with one of the chosen entity types."""
 
-    def __init__(self, path, labels):
+    def __init__(self, path, labels, device="cpu"):
         import torch
         from transformers import AutoModelForTokenClassification, AutoTokenizer
 
         self.torch = torch
+        self.device = device
         self.tok = AutoTokenizer.from_pretrained(path)
-        self.model = AutoModelForTokenClassification.from_pretrained(path).eval()
+        self.model = (
+            AutoModelForTokenClassification.from_pretrained(path).to(device).eval()
+        )
         self.labels = set(labels or [])
 
     def kinds(self):
@@ -159,7 +173,8 @@ class ModelSpans:
         )
         offsets = enc.pop("offset_mapping")[0].tolist()
         with self.torch.no_grad():
-            ids = self.model(**enc).logits[0].argmax(-1).tolist()
+            inputs = {k: t.to(self.device) for k, t in enc.items()}
+            ids = self.model(**inputs).logits[0].argmax(-1).tolist()
         spans = []
         for (s, e), i in zip(offsets, ids):
             tag = self.model.config.id2label[i]
@@ -223,14 +238,18 @@ class WordSpans:
         )
 
 
-def spans_finder(cfg, models_root):
+def spans_finder(cfg, models_root, device="cpu", checkpoint_path=None):
     v = cfg["variants"]
     if v["source"] == "model":
         name = v.get("model") or ""
+        if name == SPANISH_MODEL:
+            from app.demo.spanish.run import SpanishSpans
+
+            return SpanishSpans(checkpoint_path, words_list(v.get("labels")), device)
         path = Path(models_root) / name
         if not name or not (path / "config.json").exists():
             raise ValueError(f"model {name!r} not found; add it under Models")
-        return ModelSpans(str(path), words_list(v.get("labels")))
+        return ModelSpans(str(path), words_list(v.get("labels")), device)
     if not words_list(v.get("words")):
         raise ValueError(
             "the variant word list is empty: type the variant words (one per line), or choose 'A trained neural model'"
@@ -259,9 +278,24 @@ def rel_in(rel, rels):
     return rel in rels or rel.split(":")[0] in rels
 
 
-def slot_filter(cfg):
-    """slot_filter returns ok(sent, w) for the slot rules, and the set of listed variant words it drops as slots."""
-    s = cfg["slots"]
+def has_rules(s):
+    return any(
+        words_list(s.get(k))
+        for k in (
+            "upos",
+            "lemmas",
+            "deprel",
+            "feats",
+            "head_upos",
+            "head_deprel",
+            "head_feats",
+            "has_dependent",
+        )
+    ) or bool(s.get("pattern"))
+
+
+def token_rules(s):
+    """token_rules returns ok(sent, w) for one set of token rules (slot rules or zero rules)."""
     low = lambda key: {x.lower() for x in words_list(s.get(key))}
     deprels, no_deprels, lemmas, exclude = (
         low("deprel"),
@@ -274,29 +308,6 @@ def slot_filter(cfg):
     head_deprels = low("head_deprel")
     head_upos = {u.upper() for u in words_list(s.get("head_upos"))}
     rx = re.compile(s["pattern"], re.IGNORECASE) if s.get("pattern") else None
-    by_variant = s.get("mode") == "variants"
-    if not by_variant and not (
-        upos
-        or lemmas
-        or rx
-        or deprels
-        or feats
-        or head_upos
-        or head_deprels
-        or head_feats
-        or has_dep
-    ):
-        raise ValueError(
-            "choose at least one token rule: part of speech, lemma list, word pattern, relation, or grammatical feature"
-        )
-
-    v = cfg["variants"]
-    # a slot word that is itself a listed variant word is a variant ("most"), not a slot, unless slots are a lemma list
-    variant_words = set()
-    if not by_variant and v.get("source") != "model" and int(v.get("before", 3) or 0):
-        variant_words = (
-            set() if lemmas else {w.lower() for w in words_list(v.get("words"))}
-        )
 
     def ok(sent, w):
         lemma = (w.lemma or w.text).lower()
@@ -320,15 +331,39 @@ def slot_filter(cfg):
                 head_upos and (head is None or head.upos not in head_upos)
             ) or not head_feats <= feats_of(head):
                 return False
-        if has_dep and not any(
-            rel_in(c.deprel, has_dep) or (c.lemma or c.text).lower() in has_dep
-            for c in sent.words
-            if c.head == w.id
-        ):
-            return False
-        return True
+        return not (
+            has_dep
+            and not any(
+                rel_in(c.deprel, has_dep) or (c.lemma or c.text).lower() in has_dep
+                for c in sent.words
+                if c.head == w.id
+            )
+        )
 
-    ok.variant_words = variant_words
+    return ok
+
+
+def slot_filter(cfg):
+    """slot_filter returns ok(sent, w) for the slot rules, with the set of listed variant words it drops as slots and the zero-token rule (or None)."""
+    s, v = cfg["slots"], cfg["variants"]
+    by_variant = s.get("mode") == "variants"
+    if not by_variant and not has_rules(s):
+        raise ValueError(
+            "choose at least one token rule: part of speech, lemma list, word pattern, relation, or grammatical feature"
+        )
+    ok = token_rules(s)
+    # a slot word that is itself a listed variant word is a variant ("most"), not a slot, unless slots are a lemma list
+    ok.variant_words = set()
+    if not by_variant and v.get("source") != "model" and int(v.get("before", 3) or 0):
+        ok.variant_words = (
+            set()
+            if words_list(s.get("lemmas"))
+            else {w.lower() for w in words_list(v.get("words"))}
+        )
+    zero = s.get("zero") or {}
+    if not isinstance(zero, dict):
+        raise TypeError("Zero token rules must be an object of token rules.")
+    ok.zero = token_rules(zero) if by_variant and has_rules(zero) else None
     return ok
 
 
@@ -370,7 +405,8 @@ def word_places(sent):
     ]
 
 
-def span_value(sent, where, s, e, kind, on_slot, v):
+def span_value(sent, where, s, e, kind, on_slot, v, form=None):
+    """span_value names a matched span; form is the model's own spelling of it, used in place of the text."""
     if v.get("value") == "label":
         return kind
     if v.get("value") == "lemma":
@@ -380,7 +416,7 @@ def span_value(sent, where, s, e, kind, on_slot, v):
             if s < wb and e > wa
         ]
         return fold(" ".join(lemmas) or sent.text[s:e], v.get("fold_accents"))
-    return name_variant(sent.text[s:e], on_slot, v)
+    return name_variant(form or sent.text[s:e], on_slot, v)
 
 
 def linked(sent, i, kids_only=False):
@@ -401,10 +437,12 @@ def find_variant(sent, i, spans, v, where=None):
     where = where or word_places(sent)
     a, b = where[i]
     if v.get("on_slot", True):
-        for s, e, kind in spans:
+        for s, e, kind, *form in spans:
             if s < b and e > a:
                 # a span on part of the slot word names the whole word (pesad -> pesadísima)
-                return span_value(sent, where, min(s, a), max(e, b), kind, True, v)
+                return span_value(
+                    sent, where, min(s, a), max(e, b), kind, True, v, *form
+                )
     form = slot_form(sent.words[i].text, v)
     if form:
         return form
@@ -419,31 +457,59 @@ def find_variant(sent, i, spans, v, where=None):
         if j < len(where) and (side != "before" or j < i) and (side != "after" or j > i)
     }
     best = None
-    for s, e, kind in spans:
+    for s, e, kind, *form in spans:
         if s < b and e > a:
             continue
         hit = [abs(j - i) for j in near if s < where[j][1] and e > where[j][0]]
         # nearest wins; on a tie the word before the slot wins
         if hit and (best is None or (min(hit), e > a) < best[0]):
-            best = ((min(hit), e > a), s, e, kind)
+            best = ((min(hit), e > a), s, e, kind, *form)
     if best:
-        return span_value(sent, where, best[1], best[2], best[3], False, v)
+        return span_value(sent, where, *best[1:4], False, v, *best[4:])
     return v.get("zero") or "zero"
 
 
 def variant_slots(sent, spans, ok, v):
-    """variant_slots makes every variant match a slot (envelope = where any variant occurs); slot rules, if any, must hold on a word of the match."""
+    """variant_slots makes every variant match a slot (envelope = where any variant occurs); slot rules, if any, must hold on a word of the match. Zero rules add zero tokens."""
     where = word_places(sent)
     out = []
-    for s, e, kind in spans:
+    if ok.zero:
+        zero = v.get("zero") or "zero"
+        for i, w in enumerate(sent.words):
+            if (
+                w.parent.start_char is not None
+                and ok.zero(sent, w)
+                and find_variant(sent, i, spans, {**v, "slot_forms": []}, where) == zero
+            ):
+                out.append((w, zero))
+    for s, e, kind, *form in spans:
         words = [
             w
             for w, (wa, wb) in zip(sent.words, where)
             if s < wb and e > wa and wa is not None
         ]
         if words and any(ok(sent, w) for w in words):
-            out.append((words[0], span_value(sent, where, s, e, kind, False, v)))
-    return out
+            value = span_value(sent, where, s, e, kind, False, v, *form)
+            out.append((words[0], value))
+    return sorted(out, key=lambda x: x[0].id) if ok.zero else out
+
+
+# Stanza/UD names -> names a non-coder can read in dropdowns, charts, and csv.
+COLUMNS = {
+    "upos": "part_of_speech",
+    "deprel": "relation",
+    "feats": "features",
+    "head_upos": "head_part_of_speech",
+    "head_feats": "head_features",
+    "prev_word": "word_before",
+    "next_word": "word_after",
+    "copula": "has_copula",
+}
+
+
+def plain_columns(slots):
+    """plain_columns renames Stanza/UD column names in a slots table to COLUMNS names."""
+    return slots.rename(columns=COLUMNS)
 
 
 def word_factors(sent, w):
@@ -523,6 +589,10 @@ def add_metadata(slots, cfg, cwd):
     return out, missing
 
 
+def pipe_args(device="cpu"):
+    return {**PIPE, "use_gpu": device == "cuda"}
+
+
 PIPE = {
     "download_method": None,
     "verbose": False,
@@ -533,6 +603,8 @@ PIPE = {
 
 def parser_stages(cfg):
     s, v, parser = cfg["slots"], cfg["variants"], cfg["parser"]
+    zero = s.get("zero") if isinstance(s.get("zero"), dict) else {}
+    rule = lambda k: words_list(s.get(k)) or words_list(zero.get(k))
     if not isinstance(parser, dict) or any(
         not isinstance(parser[k], bool) for k in DEFAULT["parser"]
     ):
@@ -540,17 +612,14 @@ def parser_stages(cfg):
     stages = ["tokenize", "mwt"]
     if parser["pos"]:
         stages.extend(["pos", "lemma"])
-    elif (
-        any(words_list(s.get(k)) for k in ("upos", "lemmas", "feats"))
-        or v.get("value") == "lemma"
-    ):
+    elif any(rule(k) for k in ("upos", "lemmas", "feats")) or v.get("value") == "lemma":
         raise ValueError(
             "Part-of-speech tagging is required for part-of-speech rules, lemma rules or values, and grammatical features."
         )
     if parser["depparse"]:
         stages.append("depparse")
     elif any(
-        words_list(s.get(k))
+        rule(k)
         for k in (
             "deprel",
             "exclude_deprel",
@@ -559,7 +628,10 @@ def parser_stages(cfg):
             "head_feats",
             "has_dependent",
         )
-    ) or (s["mode"] != "variants" and v.get("scope") in ("linked", "dependents")):
+    ) or (
+        (s["mode"] != "variants" or has_rules(s.get("zero") or {}))
+        and v.get("scope") in ("linked", "dependents")
+    ):
         raise ValueError(
             "Dependency parsing is required for relation, head, and dependent rules and for looking up linked or dependent words."
         )
@@ -602,33 +674,46 @@ def run(
     progress=lambda done, total: None,
     preview=0,
     checkpoint_path=None,
+    device="cpu",
 ):
-    """run tags docs with cfg; returns slots and a report."""
+    """run tags docs with cfg on device ("cpu" or "cuda"); returns slots and a report."""
     cfg = merge_config(cfg)
     v = cfg["variants"]
-    if v["source"] == "model" and v["model"] == SPANISH_MODEL:
-        from app.demo.spanish.run import run as run_spanish
-
-        return run_spanish(docs, cfg, cwd, progress, preview, checkpoint_path)
     stages = parser_stages(cfg)
     ok = slot_filter(cfg)
-    finder = spans_finder(cfg, models_root)
+    finder = spans_finder(cfg, models_root, device, checkpoint_path)
+    # model finders may define annotate(sent) -> (spans, {word index: {column: value}})
+    annotate = getattr(finder, "annotate", None) or (lambda s: (finder(s.text), {}))
+    adjective_type = None
+    if (
+        cfg["language"] == "es"
+        and "depparse" in stages
+        and cfg["parser"].get("spanish_adjective_type")
+    ):
+        from app.demo.spanish.adjective import adjective_type
+
     import stanza
 
-    try:
-        nlp = stanza.Pipeline(cfg["language"], processors=",".join(stages), **PIPE)
-    except Exception:
-        # languages without multi-word tokens
+    def pipeline():
         try:
-            nlp = stanza.Pipeline(
-                cfg["language"],
-                processors=",".join(p for p in stages if p != "mwt"),
-                **PIPE,
+            return stanza.Pipeline(
+                cfg["language"], processors=",".join(stages), **pipe_args(device)
             )
-        except Exception as exc:
-            raise ValueError(
-                f"no parser installed for language {cfg['language']!r}; pick another language or download it next to the Language box ({exc})"
-            )
+        except Exception:  # noqa: BLE001
+            # languages without multi-word tokens
+            try:
+                return stanza.Pipeline(
+                    cfg["language"],
+                    processors=",".join(p for p in stages if p != "mwt"),
+                    **pipe_args(device),
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(
+                    f"no parser installed for language {cfg['language']!r}; pick another language or download it next to the Language box ({exc})"
+                )
+
+    from_file = bool(cfg["parser"].get("from_file")) and CONLLU in docs.columns
+    nlp = None
     folded = v.get("fold_accents")
     groups = {fold(str(k), folded): g for k, g in (v.get("groups") or {}).items()}
     zero = v.get("zero") or "zero"
@@ -636,7 +721,7 @@ def run(
     rows, dropped, seen, read = [], 0, 0, 0
     # preview stops early; the sentence cap keeps rare-slot previews short
     limit = (preview, preview * PREVIEW_SENTENCES) if preview else None
-    extra = [c for c in docs.columns if c not in ("doc", "file", "text")]
+    extra = [c for c in docs.columns if c not in ("doc", "file", "text", CONLLU)]
     for n, d in enumerate(docs.to_dict("records")):
         if limit and (len(rows) >= limit[0] or seen >= limit[1]):
             break
@@ -645,15 +730,23 @@ def run(
         use_prefix = bool(cfg.get("speaker_prefix")) and str(
             d.get("file", "")
         ).lower().endswith(".txt")
-        for k, (sent, speaker) in enumerate(
-            parse(nlp, str(d["text"]), cfg.get("paragraphs") or "auto", use_prefix)
-        ):
+        if from_file and isinstance(d.get(CONLLU), str) and d[CONLLU]:
+            from stanza.utils.conll import CoNLL
+
+            sents = ((s, "") for s in CoNLL.conll2doc(input_str=d[CONLLU]).sentences)
+        else:
+            nlp = nlp or pipeline()
+            sents = parse(
+                nlp, str(d["text"]), cfg.get("paragraphs") or "auto", use_prefix
+            )
+        for k, (sent, speaker) in enumerate(sents):
             if limit and (len(rows) >= limit[0] or seen >= limit[1]):
                 break
             seen += 1
-            found = []
+            found, fields = [], {}
             if by_variant:
-                found = variant_slots(sent, finder(sent.text), ok, v)
+                spans, fields = annotate(sent)
+                found = variant_slots(sent, spans, ok, v)
             else:
                 spans, where = None, None
                 for i, w in enumerate(sent.words):
@@ -663,7 +756,7 @@ def run(
                         dropped += 1
                         continue
                     if spans is None:
-                        spans, where = finder(sent.text), word_places(sent)
+                        (spans, fields), where = annotate(sent), word_places(sent)
                     found.append((w, find_variant(sent, i, spans, v, where)))
             for w, variant in found:
                 row = {
@@ -689,6 +782,11 @@ def run(
                     )
                 else:
                     row["slot_at"] = a
+                # parser and file columns win over model fields of the same name
+                for name, value in fields.get(w.id - 1, {}).items():
+                    row.setdefault(name, value)
+                if adjective_type:
+                    row["Adjective type"] = adjective_type(sent, w)
                 row.update({c: d[c] for c in extra})
                 if use_prefix and speaker:
                     row["speaker"] = speaker
@@ -728,13 +826,15 @@ def run(
         "documents": len(docs),
         "slots": len(slots),
         "applied": int((slots["variant"] != zero).sum()) if len(slots) else 0,
+        "device": device,
     }
     if dropped:
         report["dropped_variant_words"] = dropped
     if groups and len(slots):
+        # a listed group may share the default's name, so test the variant itself
         other = slots.loc[
             (slots["variant"] != zero)
-            & (slots["variant_group"] == (v.get("group_default") or "other")),
+            & ~slots["variant"].map(lambda x: fold(x, folded) in groups),
             "variant",
         ]
         if len(other):
@@ -745,4 +845,4 @@ def run(
         report["metadata_missing"] = missing[:20]
     if preview:
         report.update(preview_sentences=seen, preview_documents=read)
-    return slots, report
+    return plain_columns(slots), report

@@ -11,6 +11,7 @@ const esc = (s) =>
         "'": "&#39;",
       })[c],
   );
+const fmt = (s) => esc(s).replace(/\[\[(.+?)\]\]/g, "<i>$1</i>");
 const mk = (tag, cls = "", html = "") => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -20,22 +21,321 @@ const mk = (tag, cls = "", html = "") => {
 const KEY = "cw.v3.";
 const S = JSON.parse(sessionStorage.getItem(KEY + "session") || "{}");
 const saveS = () => sessionStorage.setItem(KEY + "session", JSON.stringify(S));
+// One definition per term; underlined words and analysis notes read it.
+const GLOSS = {
+  document: [
+    "Document",
+    "An uploaded text file. Its filename without the extension is its ID.",
+  ],
+  token: [
+    "Token",
+    "One eligible context in the envelope of variation. One row in the CSV. Rates use all eligible tokens.",
+  ],
+  envelope: [
+    "Variable context",
+    "Also called the envelope of variation. All contexts where any variant could occur. Each one is a token.",
+  ],
+  dontcount: [
+    "Don't-count cases",
+    "Contexts where only one variant is possible, or where the variants cannot be told apart. They stay out of rates.",
+  ],
+  variant: ["Variant", "The form used in a token, such as [[don't]] or [[do not]]."],
+  zero: ["Zero", "The variant for a token with no overt form."],
+  factor: [
+    "Factor",
+    "A column used to compare variants, such as [[genre]] or [[speaker age]].",
+  ],
+  parser: [
+    "Parser",
+    "Stanza software. It splits sentences and labels each word with lemma, part of speech, and relations.",
+  ],
+  pos: [
+    "Part of speech",
+    "Grammatical category of a word, from the Universal Dependencies set. NOUN: [[dog]], [[idea]]. VERB: [[run]]. ADJ: [[big]].",
+  ],
+  lemma: ["Lemma", "Dictionary form of a word. [[said]], [[says]] -> [[say]]."],
+  relation: [
+    "Relation",
+    "Grammatical link from a word to its head, such as [[nsubj]] (subject) or [[acl:relcl]] (relative clause).",
+  ],
+  feature: [
+    "Feature",
+    "Grammatical detail on a word, written Name=Value, such as [[Tense=Past]] or [[Number=Plur]].",
+  ],
+  head: [
+    "Head",
+    "The word another word depends on. In [[big dog]], [[dog]] is the head of [[big]].",
+  ],
+  dependent: [
+    "Dependent",
+    "A word attached to another word. In [[big dog]], [[big]] is a dependent of [[dog]].",
+  ],
+  regex: [
+    "Regular expression",
+    "A text pattern. [[^un]] matches words starting with [[un]]. [[ing$]] matches words ending in [[ing]].",
+  ],
+  model: [
+    "Neural model",
+    "A trained network that marks variant spans in text. Choose its labels below.",
+  ],
+  window: [
+    "Window",
+    "How many words around the token to search for a variant.",
+  ],
+  scope: [
+    "Counting",
+    "All words in range: any nearby word. Dependents: words attached to the token. Linked: head or dependents.",
+  ],
+  group: [
+    "Variant group",
+    "Several variants counted together, such as all intensifiers other than [[muy]].",
+  ],
+  sheet: [
+    "Speaker sheet",
+    "A csv or xlsx table with one row per document or speaker. Its columns become factors.",
+  ],
+  outcome: [
+    "Outcome",
+    "What the rate counts: any overt variant, one variant, or one variant group.",
+  ],
+  denominator: [
+    "Denominator",
+    "What the percent is out of: all tokens, or only tokens with the outcome or zero.",
+  ],
+  filter: ["Filter", "Keep only tokens whose column has chosen values."],
+  derive: [
+    "New column",
+    "Ranges bin a number ([[age 20-39]]). Renamed values merge levels ([[Bogota]], [[Cali]] -> [[urban]]).",
+  ],
+  preview: [
+    "Preview",
+    "Parses the first sentences only and lists up to 40 tokens. Nothing is saved.",
+  ],
+  device: [
+    "Device",
+    "CPU works everywhere. A GPU runs neural models about 10 times faster. Auto uses a GPU when the server has one.",
+  ],
+  worker: [
+    "Remote worker",
+    "A copy of this app on a Colab GPU. Runs go there; results come back here.",
+  ],
+  review: [
+    "Review",
+    "Drop wrong tokens or change their variant. Analysis then uses the corrected tokens.",
+  ],
+  chisq: [
+    "Chi-square test",
+    "Tests whether variant rates differ across a factor's levels. Needs expected counts of 5 or more per cell.",
+  ],
+  p: [
+    "p value",
+    "Chance of a difference this large if the factor had no effect. Below .05 is the usual cutoff.",
+  ],
+  logit: [
+    "Logistic regression",
+    "Tests several factors at once. Each odds ratio is one factor's effect with the others held constant.",
+  ],
+  odds: [
+    "Odds ratio",
+    "Above 1: the level favors the outcome. Below 1: it disfavors it. Compared with the reference level.",
+  ],
+  cluster: [
+    "Speaker clustering",
+    "Corrects standard errors when one speaker gives many tokens. Used with 20 or more speakers.",
+  ],
+  ca: [
+    "Correspondence analysis",
+    "Places factor levels and variants on a map. Close points co-occur more than chance.",
+  ],
+  collocate: [
+    "Collocate",
+    "A word in the token column. Shows which words favor each variant.",
+  ],
+  speakers: [
+    "Speaker spread",
+    "One dot per speaker or document. Shows whether a few people drive the overall rate.",
+  ],
+  trend: [
+    "Trend",
+    "Rate across a numeric factor, such as [[age]] or [[year]], in bins.",
+  ],
+  summary: ["Count table", "Tokens and variants per document, with totals."],
+};
+// Underlined word with a hover definition; note adds text after the glossary entry.
+function termTip(term, text, note) {
+  const w = mk("span", "", esc(text));
+  if (term) w.dataset.term = term;
+  if (note) w.dataset.note = note;
+  w.tabIndex = 0;
+  return w;
+}
+const TERM_SEL = "[data-term],[data-note]";
+function addTerms(root = document) {
+  for (const el of root.querySelectorAll(TERM_SEL)) el.tabIndex = 0;
+}
+const TIP = mk("div", "term-tip");
+TIP.id = "term-tip";
+TIP.setAttribute("role", "tooltip");
+TIP.hidden = true;
+document.body.append(TIP);
+let tipFor = null;
+function showTip(el) {
+  if (tipFor === el) return;
+  const g = GLOSS[el.dataset.term],
+    note = el.dataset.note;
+  if (!g && !note) return;
+  hideTip();
+  tipFor = el;
+  TIP.innerHTML =
+    (g ? `<b>${esc(g[0])}.</b> ${fmt(g[1])}` : "") +
+    (note ? (g ? " " : "") + fmt(note) : "");
+  TIP.hidden = false;
+  el.setAttribute("aria-describedby", "term-tip");
+  placeTip();
+}
+// Fixed position clamped to the viewport so tips near an edge stay readable.
+function placeTip() {
+  if (!tipFor) return;
+  if (!tipFor.isConnected) return hideTip();
+  const r = tipFor.getBoundingClientRect(),
+    m = 8;
+  const x = Math.min(Math.max(m, r.left), innerWidth - TIP.offsetWidth - m);
+  let y = r.bottom + 6;
+  if (y + TIP.offsetHeight > innerHeight - m)
+    y = Math.max(m, r.top - TIP.offsetHeight - 6);
+  TIP.style.left = `${x}px`;
+  TIP.style.top = `${y}px`;
+}
+function hideTip() {
+  if (!tipFor) return;
+  tipFor.removeAttribute("aria-describedby");
+  tipFor = null;
+  TIP.hidden = true;
+}
+document.addEventListener("mouseover", (e) => {
+  const t = e.target.closest?.(TERM_SEL);
+  if (t) showTip(t);
+  else if (!document.activeElement?.matches?.(TERM_SEL)) hideTip();
+});
+document.addEventListener("focusin", (e) =>
+  e.target.matches?.(TERM_SEL) ? showTip(e.target) : hideTip(),
+);
+document.addEventListener("focusout", hideTip);
+document.addEventListener("keydown", (e) => e.key === "Escape" && hideTip());
+addEventListener("scroll", placeTip, true);
+addEventListener("resize", placeTip);
+// [tag, name, definition, examples]; POS and relation pickers share one layout.
 const UPOS = [
-  ["ADJ", "adjective"],
-  ["ADV", "adverb"],
-  ["NOUN", "noun"],
-  ["PROPN", "proper noun"],
-  ["VERB", "verb"],
-  ["AUX", "auxiliary"],
-  ["PRON", "pronoun"],
-  ["DET", "determiner"],
-  ["ADP", "preposition"],
-  ["NUM", "number"],
-  ["CCONJ", "conjunction"],
-  ["SCONJ", "subordinator"],
-  ["PART", "particle"],
-  ["INTJ", "interjection"],
+  ["ADJ", "adjective", "Describes a noun.", "big, old"],
+  ["ADV", "adverb", "Modifies a verb, adjective, or clause.", "very, often"],
+  ["NOUN", "noun", "Names a person, place, thing, or idea.", "dog, idea"],
+  [
+    "PROPN",
+    "proper noun",
+    "Name of a specific person, place, or group.",
+    "Paris, Ana",
+  ],
+  ["VERB", "verb", "Names an action, event, or state.", "run, say"],
+  [
+    "AUX",
+    "auxiliary",
+    "Helper verb that marks tense, mood, or voice.",
+    "will, has, is",
+  ],
+  ["PRON", "pronoun", "Stands in for a noun phrase.", "she, who"],
+  [
+    "DET",
+    "determiner",
+    "Marks which or how much a noun refers to.",
+    "the, this",
+  ],
+  [
+    "ADP",
+    "preposition",
+    "Links a noun phrase to the rest of the clause.",
+    "in, of",
+  ],
+  ["NUM", "number", "Counts or orders.", "two, 3"],
+  ["CCONJ", "conjunction", "Joins two equal parts.", "and, but"],
+  ["SCONJ", "subordinator", "Introduces a dependent clause.", "that, if"],
+  [
+    "PART",
+    "particle",
+    "Small function word that fits no other class.",
+    "not, to",
+  ],
+  [
+    "INTJ",
+    "interjection",
+    "Stands alone as an exclamation or reply.",
+    "oh, yes",
+  ],
 ];
+const RELS = [
+  [
+    "nsubj",
+    "subject",
+    "Noun phrase doing the action of the verb.",
+    "she in 'she left'",
+  ],
+  [
+    "obj",
+    "object",
+    "Noun phrase receiving the action of the verb.",
+    "book in 'read a book'",
+  ],
+  ["root", "main verb", "Head of the whole sentence.", "left in 'she left'"],
+  [
+    "aux",
+    "auxiliary",
+    "Helper verb attached to a main verb.",
+    "will in 'will go'",
+  ],
+  [
+    "acl:relcl",
+    "relative clause verb",
+    "Verb of a clause that modifies a noun.",
+    "saw in 'the man I saw'",
+  ],
+  [
+    "ccomp",
+    "complement clause",
+    "Clause with its own subject that completes a verb.",
+    "left in 'said she left'",
+  ],
+  [
+    "xcomp",
+    "open complement",
+    "Clause or phrase whose subject comes from the main verb.",
+    "go in 'want to go'",
+  ],
+  [
+    "amod",
+    "adjective modifier",
+    "Adjective inside a noun phrase.",
+    "big in 'big dog'",
+  ],
+  [
+    "advmod",
+    "adverb modifier",
+    "Adverb attached to a word.",
+    "very in 'very big'",
+  ],
+];
+const pickHtml = (list) =>
+  list
+    .map(
+      ([u, n, def, ex]) =>
+        `<label><input type="checkbox" value="${esc(u)}"> <span data-note="${esc(`${u}. ${def} Examples: [[${ex}]].`)}" tabindex="0">${esc(n)}</span></label>`,
+    )
+    .join("");
+// Relation boxes mirror the relation list field, which stays the saved value.
+function syncRels() {
+  const cur = wordList($("c-deprel").value);
+  $("c-rels")
+    .querySelectorAll("input")
+    .forEach((i) => (i.checked = cur.includes(i.value)));
+}
 let DEFAULT = null,
   MODELS = [],
   FILES = [];
@@ -113,6 +413,7 @@ function showView() {
         : a.removeAttribute("aria-current"),
     );
   if (view === "analysis") loadAnalysis();
+  if (view === "find") fitBoxes();
   if (view === "run") {
     drawRunSummary();
     loadReview();
@@ -131,7 +432,6 @@ function drawRunSummary() {
   const box = $("run-summary"),
     c = getConfig(),
     v = c.variants;
-  const builtin = isBuiltinModel();
   const upos = c.slots.upos.map(
     (u) => (UPOS.find((x) => x[0] === u) || [u, u])[1],
   );
@@ -155,8 +455,14 @@ function drawRunSummary() {
     .filter(Boolean)
     .join("; ");
   const byVariant = c.slots.mode === "variants";
+  const zero = Object.entries(c.slots.zero || {})
+    .map(
+      ([k, xs]) =>
+        `${k === "has_dependent" ? "with dependent" : k === "deprel" ? "relation" : k} ${xs.join(" or ")}`,
+    )
+    .join("; ");
   const slots = byVariant
-    ? `every place a variant occurs${rules ? ` (${rules})` : ""}`
+    ? `every place a variant occurs${rules ? ` (${rules})` : ""}${zero ? `, plus zero tokens (${zero})` : ""}`
     : rules;
   const vars =
     v.source === "model"
@@ -172,40 +478,37 @@ function drawRunSummary() {
     row(
       "Files",
       S.files
-        ? `${S.files.docs} documents, ${FILES.length} files${c.parser.depparse ? ` (run takes ${estimate(S.files.chars)})` : ""}`
+        ? `${S.files.docs} documents, ${FILES.length} files${usesModel() || c.parser.depparse ? ` (run takes ${estimate(S.files.chars)})` : ""}`
         : `<span class="err">none yet</span>`,
       "#files",
     ) +
     row("Language", esc(c.language || "-"), "#files") +
     row(
       "Parser stages",
-      builtin
-        ? "Tokenization only"
-        : c.parser.depparse
+      (c.parser.depparse
           ? "Part-of-speech tagging and dependency parsing"
           : c.parser.pos
             ? "Part-of-speech tagging"
-            : "Tokenization only",
+            : "Tokenization only") +
+        (c.parser.from_file ? "; CoNLL-U files keep their annotation" : ""),
       "#find",
     ) +
     row(
       "Envelope",
-      builtin
-        ? "Adjectives and adverbs predicted by the model"
-        : slots
+      slots
           ? esc(slots)
           : `<span class="err">no token rule yet</span>`,
       "#find",
     ) +
     row(
       "Variants",
-      builtin || byVariant
+      byVariant
         ? vars
         : `${vars}${v.before ? `, ${{ linked: "linked words", dependents: "dependent words" }[v.scope] || `up to ${v.before} words`} ${{ before: "before", after: "after", both: "on either side of" }[v.side]} the token` : ""}${v.slot_forms.length ? `; token word forms: ${esc(v.slot_forms.map((x) => x[1]).join(", "))}` : ""}`,
       "#find",
     ) +
     row(
-      "Metadata sheet",
+      "Speaker sheet",
       c.metadata.file
         ? esc(`${c.metadata.file} (id column ${c.metadata.key || "first"})`)
         : "none",
@@ -233,18 +536,18 @@ function download(name, data, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 const fileSafe = (s) => (s || "table").replace(/[^\w.-]+/g, "_").slice(0, 60);
+// stored column names -> UI terms (analysis and tokens.csv already use these)
+const COL_NAMES = {
+  doc: "document",
+  slot: "token",
+  slots: "tokens",
+  slot_at: "token_offset",
+};
+const colName = (c) => COL_NAMES[c] || c;
 function tableEl(columns, rows, shape, title) {
   const wrap = mk("div", "space-y-1");
   const box = mk("div", "overflow-auto max-h-96");
-  const displayColumns = columns.map((c) =>
-    c === "slot"
-      ? "token"
-      : c === "slots"
-        ? "tokens"
-        : c === "slot_at"
-          ? "token_offset"
-          : c,
-  );
+  const displayColumns = columns.map(colName);
   const head = displayColumns.map((c) => `<th>${esc(c)}</th>`).join("");
   const body = rows
     .map(
@@ -300,14 +603,31 @@ function renderItems(box, items) {
 }
 
 // ---- files ----
-// CPU parse rate measured on demo and real transcripts (chars per second, model load excluded)
+// Rough CPU rates (chars per second, load excluded): parser on demo and real transcripts;
+// any neural model uses the XLM-R base fit on 3, 12, 24 Spanish excerpts (46, 148, 208 s)
 const CHARS_PER_S = 800,
-  LOAD_S = 15;
-function estimate(chars) {
-  const s = LOAD_S + chars / CHARS_PER_S;
+  LOAD_S = 15,
+  MODEL_CHARS_PER_S = 430,
+  MODEL_LOAD_S = 25;
+function aboutTime(s) {
   return s < 90
     ? `about ${Math.round(s / 10) * 10 || 10} s`
     : `about ${Math.round(s / 60)} min`;
+}
+function usesModel() {
+  return radio("c-source") === "model" && !!$("c-model").value;
+}
+function runSeconds(chars) {
+  const parse = LOAD_S + chars / CHARS_PER_S;
+  if (!usesModel()) return parse;
+  return (
+    MODEL_LOAD_S +
+    chars / MODEL_CHARS_PER_S +
+    (getConfig().parser.depparse ? parse : 0)
+  );
+}
+function estimate(chars) {
+  return aboutTime(runSeconds(chars));
 }
 function showFiles(r) {
   S.files = {
@@ -326,7 +646,7 @@ function showFiles(r) {
   $("files-status").textContent =
     `${r.saved.length} files saved. ${S.files.docs} documents (${S.files.chars < 10000 ? S.files.chars : `${Math.round(S.files.chars / 1000)}k`} characters; run takes ${estimate(S.files.chars)}).` +
     (tables.length ? ` Sheets: ${tables.join(", ")}.` : "");
-  if (S.files.chars / CHARS_PER_S > 1800)
+  if (runSeconds(S.files.chars) > 1800)
     out.append(
       mk(
         "p",
@@ -343,7 +663,7 @@ function showFiles(r) {
       ),
     );
   if (r.preview) {
-    out.append(mk("h4", "", "Documents (first 300 characters)"));
+    out.append(mk("h4", "", "First 300 characters of each document"));
     out.append(
       tableEl(r.preview.columns, r.preview.data, r.preview.shape, "documents"),
     );
@@ -419,17 +739,18 @@ drop.addEventListener("drop", (e) => {
   upload([...e.dataTransfer.files]);
 });
 
-const demoButtons = [$("demo-btn"), $("demo-spanish-btn")];
-async function loadDemo(study) {
+const demoButtons = [...document.querySelectorAll('[data-view="start"] button[data-study]')];
+async function loadDemo(selected) {
+  const study = selected.dataset.study;
   const startView = location.hash;
   const startFiles = S.files;
   demoButtons.forEach((button) => {
     button.disabled = true;
   });
   $("demo-status").textContent =
-    study === "spanish"
-      ? "Loading Spanish demo. The first load downloads a 2.25 GB model."
-      : "Loading English demo";
+    selected.dataset.modelSize
+      ? `Loading ${selected.textContent.trim()}. The first load downloads a ${selected.dataset.modelSize} model.`
+      : `Loading ${selected.textContent.trim()}…`;
   try {
     const [r, cfg] = await Promise.all([
       api(`/api/demo/load?study=${study}`, { method: "POST" }),
@@ -442,6 +763,7 @@ async function loadDemo(study) {
     }
     showFiles({ ...r, demo: study });
     setConfig(cfg);
+    showProblems();
     $("files-status").textContent += " Demo files loaded.";
     $("demo-status").textContent = "";
     $("run-status").textContent =
@@ -458,15 +780,27 @@ async function loadDemo(study) {
   }
 }
 demoButtons.forEach((button) => {
-  button.onclick = () => loadDemo(button.dataset.study);
+  button.onclick = () => loadDemo(button);
 });
 
 // ---- settings form <-> config ----
-const lines = (s) =>
-  s
-    .split(/[\n,]/)
-    .map((x) => x.trim())
-    .filter(Boolean);
+// List boxes: comma or newline separates; \, is a literal comma, \\ a literal backslash.
+function wordList(s) {
+  const out = [];
+  let cur = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && (s[i + 1] === "," || s[i + 1] === "\\")) cur += s[++i];
+    else if (ch === "," || ch === "\n") {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+const wordEscape = (w) => w.replace(/\\/g, "\\\\").replace(/,/g, "\\,");
+const joinList = (list, sep = ", ") => (list || []).map(wordEscape).join(sep);
 const arrows = (s) =>
   s
     .split("\n")
@@ -482,32 +816,36 @@ const setRadio = (name, v) => {
 function getConfig() {
   const groups = {};
   for (const [vs, g] of arrows($("c-groups").value))
-    for (const v of vs
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean))
-      groups[v] = g;
+    for (const v of wordList(vs)) groups[v] = g;
   const config = {
     language: $("c-language").value,
     parser: {
       pos: $("c-parser-pos").checked,
       depparse: $("c-parser-pos").checked && $("c-parser-depparse").checked,
+      from_file: $("c-parser-from-file").checked,
     },
     slots: {
       mode: radio("c-mode"),
       upos: [...$("c-upos").querySelectorAll("input:checked")].map(
         (i) => i.value,
       ),
-      lemmas: lines($("c-lemmas").value),
+      lemmas: wordList($("c-lemmas").value),
       pattern: $("c-pattern").value.trim(),
-      exclude: lines($("c-exclude").value),
-      deprel: lines($("c-deprel").value),
-      exclude_deprel: lines($("c-nodeprel").value),
-      feats: lines($("c-feats").value),
-      head_upos: lines($("c-headupos").value).map((x) => x.toUpperCase()),
-      head_deprel: lines($("c-headdeprel").value),
-      head_feats: lines($("c-headfeats").value),
-      has_dependent: lines($("c-hasdep").value),
+      exclude: wordList($("c-exclude").value),
+      deprel: wordList($("c-deprel").value),
+      exclude_deprel: wordList($("c-nodeprel").value),
+      feats: wordList($("c-feats").value),
+      head_upos: wordList($("c-headupos").value).map((x) => x.toUpperCase()),
+      head_deprel: wordList($("c-headdeprel").value),
+      head_feats: wordList($("c-headfeats").value),
+      has_dependent: wordList($("c-hasdep").value),
+      zero: Object.fromEntries(
+        [
+          ["deprel", wordList($("c-zero-deprel").value)],
+          ["lemmas", wordList($("c-zero-lemmas").value)],
+          ["has_dependent", wordList($("c-zero-hasdep").value)],
+        ].filter((x) => x[1].length),
+      ),
     },
     paragraphs: $("c-paragraphs").value,
     speaker_prefix: $("c-speaker-prefix").checked,
@@ -517,7 +855,7 @@ function getConfig() {
       labels: [...$("c-labels").querySelectorAll("input:checked")].map(
         (i) => i.value,
       ),
-      words: lines($("c-words").value),
+      words: wordList($("c-words").value),
       before: +$("c-before").value || 0,
       side: $("c-side").value,
       scope: $("c-scope").value,
@@ -532,16 +870,6 @@ function getConfig() {
     },
     metadata: { file: $("c-meta").value, key: $("c-key").value },
   };
-  if (isBuiltinModel()) {
-    config.parser = { pos: false, depparse: false };
-    config.slots = { ...DEFAULT.slots };
-    config.variants = {
-      ...DEFAULT.variants,
-      source: "model",
-      model: config.variants.model,
-      labels: ["INT"],
-    };
-  }
   return config;
 }
 let pendingCfg = null,
@@ -581,29 +909,36 @@ function setConfig(cfg) {
   pickLanguage(d.language);
   $("c-parser-pos").checked = d.parser?.pos !== false;
   $("c-parser-depparse").checked = d.parser?.depparse !== false;
+  $("c-parser-from-file").checked = !!d.parser?.from_file;
   parserStagesShown();
   setRadio("c-mode", d.slots.mode || "words");
   $("c-upos")
     .querySelectorAll("input")
     .forEach((i) => (i.checked = (d.slots.upos || []).includes(i.value)));
-  $("c-feats").value = (d.slots.feats || []).join(", ");
-  $("c-hasdep").value = (d.slots.has_dependent || []).join(", ");
-  $("c-headupos").value = (d.slots.head_upos || []).join(", ");
-  $("c-headdeprel").value = (d.slots.head_deprel || []).join(", ");
-  $("c-headfeats").value = (d.slots.head_feats || []).join(", ");
-  $("c-lemmas").value = (d.slots.lemmas || []).join("\n");
-  $("c-exclude").value = (d.slots.exclude || []).join("\n");
+  $("c-feats").value = joinList(d.slots.feats);
+  $("c-hasdep").value = joinList(d.slots.has_dependent);
+  const zero = d.slots.zero || {};
+  $("c-zero-deprel").value = joinList(zero.deprel);
+  $("c-zero-lemmas").value = joinList(zero.lemmas);
+  $("c-zero-hasdep").value = joinList(zero.has_dependent);
+  $("c-headupos").value = joinList(d.slots.head_upos);
+  $("c-headdeprel").value = joinList(d.slots.head_deprel);
+  $("c-headfeats").value = joinList(d.slots.head_feats);
+  $("c-lemmas").value = joinList(d.slots.lemmas, "\n");
+  $("c-exclude").value = joinList(d.slots.exclude);
   $("c-pattern").value = d.slots.pattern || "";
-  $("c-deprel").value = (d.slots.deprel || []).join(", ");
-  $("c-nodeprel").value = (d.slots.exclude_deprel || []).join(", ");
+  $("c-deprel").value = joinList(d.slots.deprel);
+  syncRels();
+  $("c-nodeprel").value = joinList(d.slots.exclude_deprel);
   $("c-paragraphs").value = d.paragraphs || "auto";
   $("c-speaker-prefix").checked = !!d.speaker_prefix;
   const v = d.variants;
   setRadio("c-source", v.source);
   fillModels(v.model, v.labels);
-  $("c-words").value = (
-    Array.isArray(v.words) ? v.words : lines(v.words || "")
-  ).join("\n");
+  $("c-words").value =
+    typeof v.words === "string"
+      ? v.words
+      : joinList(v.words, "\n");
   $("c-before").value = v.before ?? 3;
   $("c-side").value = v.side || "before";
   $("c-scope").value = v.scope || "window";
@@ -620,15 +955,52 @@ function setConfig(cfg) {
   for (const [w, g] of Object.entries(v.groups || {}))
     (byGroup[g] ||= []).push(w);
   $("c-groups").value = Object.entries(byGroup)
-    .map(([g, ws]) => `${ws.join(", ")} => ${g}`)
+    .map(([g, ws]) => `${joinList(ws)} => ${g}`)
     .join("\n");
   $("c-groupdef").value = v.group_default || "other";
   $("c-fold").checked = !!v.fold_accents;
   fillFileSelects();
   sourceShown();
   modeShown();
+  openFilled();
   saveCfg();
+  fitBoxes();
 }
+// Collapsed groups open when loaded settings use them, so nothing active stays out of sight.
+function openFilled() {
+  const c = getConfig(),
+    s = c.slots,
+    v = c.variants;
+  $("c-feats").closest("details").open = [
+    s.deprel,
+    s.feats,
+    s.has_dependent,
+    s.head_upos,
+    s.head_deprel,
+    s.head_feats,
+  ].some((x) => x.length);
+  $("zero-rules").open = Object.keys(s.zero || {}).length > 0;
+  $("detail-settings").open =
+    v.zero !== "zero" ||
+    v.value !== "text" ||
+    v.fold_accents ||
+    v.slot_names.length > 0;
+}
+// Grows What to find boxes to their text; hidden boxes measure 0, so refit on show and toggle.
+function fitBox(el) {
+  if (!el.offsetParent) return;
+  if (el.tagName === "TEXTAREA") {
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  } else if (el.type === "text" && !el.classList.contains("w-full")) {
+    el.style.width = `${Math.max(7, el.value.length + 2)}ch`;
+  }
+}
+function fitBoxes() {
+  $("find-view").querySelectorAll("textarea, input[type=text]").forEach(fitBox);
+}
+$("find-view").addEventListener("input", (e) => fitBox(e.target));
+$("find-view").addEventListener("toggle", fitBoxes, true);
 const saveCfg = () =>
   localStorage.setItem(KEY + "config", JSON.stringify(getConfig()));
 function parserStagesShown() {
@@ -640,12 +1012,6 @@ function ensureOption(sel, value, label) {
   if (value && ![...sel.options].some((o) => o.value === value))
     sel.append(new Option(label || value, value));
 }
-function isBuiltinModel() {
-  return (
-    radio("c-source") === "model" &&
-    MODELS.some((model) => model.name === $("c-model").value && model.builtin)
-  );
-}
 function sourceShown() {
   const m = radio("c-source") === "model";
   $("src-model").classList.toggle("hidden", !m);
@@ -655,26 +1021,26 @@ function sourceShown() {
 }
 function modeShown() {
   const byVariant = radio("c-mode") === "variants";
-  const builtin = isBuiltinModel();
-  for (const id of [
-    "parser-settings",
-    "envelope-settings",
-    "model-label-settings",
-    "variant-settings",
-  ]) {
-    $(id).classList.toggle("hidden", builtin);
-  }
-  $("win-box")
-    .parentElement.querySelectorAll("#win-box, #win-box + p, #c-slotforms")
-    .forEach((e) =>
-      (e.closest("label") || e).classList.toggle(
-        "hidden",
-        builtin || byVariant,
-      ),
-    );
-  $("slot-rules").querySelector(".lbl").textContent = byVariant
-    ? "Part of speech (optional: a variant match counts only if one of its words passes these rules)"
-    : "Part of speech (any checked; none checked = every part of speech)";
+  // the window only matters in variant mode when zero tokens look for a nearby variant
+  const zeroRules = ["c-zero-deprel", "c-zero-lemmas", "c-zero-hasdep"].some(
+    (id) => $(id).value.trim(),
+  );
+  const hide = (id, off) => $(id).classList.toggle("hidden", off);
+  hide("window-settings", byVariant && !zeroRules);
+  hide("form-rules", byVariant);
+  hide(
+    "value-label",
+    radio("c-source") !== "model" && radio("c-value") !== "label",
+  );
+  $("zero-rules").classList.toggle("hidden", !byVariant);
+  $("slot-rules-lbl").textContent = byVariant
+    ? "Keep only variants on words like these"
+    : "Which words are eligible";
+  const pos = $("c-upos-lbl");
+  pos.dataset.note = byVariant
+    ? "Optional. A variant match counts only if one of its words passes these rules."
+    : "A word matches if it has any checked part of speech. None checked means every part of speech.";
+  if (tipFor === pos) hideTip();
 }
 // a model trained on one language tags another one badly, and it says so nowhere else
 function modelWarn() {
@@ -686,41 +1052,86 @@ function modelWarn() {
     m.language &&
     lang &&
     m.language !== lang
-      ? `This model was trained on ${langName(m.language)} texts; the parser language is ${langName(lang)}. It will mark little or nothing. Use a word list, or train a model on your own texts (Models tab).`
+      ? `This model was trained on ${langName(m.language)} texts; the parser language is ${langName(lang)}. It will mark little or nothing. Use a word list, or train a model on your own texts on the Models tab.`
       : "";
 }
-const VAR_KINDS = {
-  alternation: {
-    mode: "variants",
-    hint: "List forms such as “will” and “going to”. Each match is a token.",
-  },
-  presence: {
-    mode: "words",
-    side: "both",
-    scope: "linked",
-    before: 3,
-    on_slot: false,
-    hint: "Set an anchor word and list nearby variants. An unmatched anchor counts as zero.",
-  },
-  form: {
-    mode: "words",
-    before: 0,
-    on_slot: false,
-    hint: "Add word form rules such as *ing and *in'. An unmatched form counts as zero.",
-  },
-};
-function setKind(k) {
-  const p = VAR_KINDS[k];
-  setRadio("c-mode", p.mode);
-  setRadio("c-source", "words");
-  if (p.side) $("c-side").value = p.side;
-  if (p.scope) $("c-scope").value = p.scope;
-  if (p.before !== undefined) $("c-before").value = p.before;
-  if (p.on_slot !== undefined) $("c-onslot").checked = p.on_slot;
-  $("c-kind-hint").textContent = p.hint;
-  sourceShown();
-  modeShown();
-  saveCfg();
+// Field-level checks shown next to the field; Run still validates server-side.
+function configProblems(c) {
+  const out = {};
+  const s = c.slots,
+    v = c.variants;
+  const words = v.source === "words";
+  if (words && !v.words.length && !(s.mode === "words" && v.slot_forms.length))
+    out["c-words"] =
+      s.mode === "variants"
+        ? "List at least one variant. Each match becomes a token."
+        : "List at least one variant, or add word form rules.";
+  if (s.pattern) {
+    try {
+      new RegExp(s.pattern);
+    } catch {
+      out["c-pattern"] = "This pattern is not valid.";
+    }
+  }
+  for (const id of ["c-feats", "c-headfeats"]) {
+    const bad = wordList($(id).value).filter(
+      (f) => !/^[A-Za-z]+(\[\w+\])?=\w+$/.test(f),
+    );
+    if (bad.length) out[id] = `Write features as Name=Value, not ${bad[0]}.`;
+  }
+  if (
+    s.mode === "words" &&
+    !s.upos.length &&
+    !s.lemmas.length &&
+    !s.pattern &&
+    !s.deprel.length &&
+    !s.feats.length &&
+    !s.has_dependent.length &&
+    !s.head_upos.length &&
+    !s.head_deprel.length &&
+    !s.head_feats.length
+  )
+    out["c-lemmas"] =
+      "Choose at least one token rule: a part of speech, lemmas, or a relation.";
+  if (
+    s.mode === "words" &&
+    words &&
+    !v.on_slot &&
+    v.scope === "window" &&
+    !v.before &&
+    v.words.length
+  )
+    out["c-before"] = "Window is 0 words, so listed variants are never found.";
+  if (!c.parser.depparse) {
+    const dep =
+      s.deprel.length ||
+      s.has_dependent.length ||
+      s.head_upos.length ||
+      s.head_deprel.length ||
+      v.scope !== "window" ||
+      !!(s.zero?.deprel || s.zero?.has_dependent);
+    if (dep)
+      out["c-deprel"] =
+        "Relation rules need dependency parsing. Turn it on under Parser stages.";
+  }
+  if (!c.parser.pos && (s.upos.length || s.lemmas.length || s.feats.length))
+    out["c-lemmas"] =
+      "Part of speech, lemma, and feature rules need tagging. Turn it on under Parser stages.";
+  return out;
+}
+function showProblems() {
+  const probs = configProblems(getConfig());
+  document.querySelectorAll("[data-err-for]").forEach((e) => e.remove());
+  for (const [id, msg] of Object.entries(probs)) {
+    const field = $(id);
+    const p = mk("p", "warn text-xs mt-1", esc(msg));
+    p.dataset.errFor = id;
+    p.setAttribute("role", "status");
+    (field.closest("label") || field).after(p);
+    const group = field.closest("details");
+    if (group) group.open = true;
+  }
+  return probs;
 }
 function fillModels(want, labels) {
   const sel = $("c-model");
@@ -728,7 +1139,7 @@ function fillModels(want, labels) {
   sel.innerHTML = "";
   for (const m of MODELS)
     if (m.labels.some((l) => l !== "O"))
-      sel.append(new Option(`${m.name} (${m.mb} MB)`, m.name));
+      sel.append(new Option(`${m.name}, ${m.mb} MB`, m.name));
   if (!sel.options.length)
     sel.append(new Option("no models yet: add one in the Models tab", ""));
   if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
@@ -736,9 +1147,12 @@ function fillModels(want, labels) {
   modeShown();
   modelWarn();
   const m = MODELS.find((x) => x.name === sel.value);
+  const tags = m ? m.labels.filter((l) => l !== "O") : [];
+  const bio = tags.some((l) => l.startsWith("B-"))
+    ? " B- marks the first word of a span, I- the next words."
+    : "";
   $("c-model-desc").textContent = m
-    ? m.description ||
-      `No description. Labels: ${m.labels.filter((l) => l !== "O").join(", ")}. B- marks the first word of a span, I- the next words.`
+    ? m.description || `Labels: ${tags.join(", ")}.${bio}`
     : "";
 }
 function fillLabels(want) {
@@ -820,10 +1234,8 @@ function fillFileSelects() {
   });
 }
 function buildForm() {
-  $("c-upos").innerHTML = UPOS.map(
-    ([u, n]) =>
-      `<label title="${u}"><input type="checkbox" value="${u}"> ${n}</label>`,
-  ).join("");
+  $("c-upos").innerHTML = pickHtml(UPOS);
+  $("c-rels").innerHTML = pickHtml(RELS);
   document.querySelectorAll('input[name="c-source"]').forEach(
     (r) =>
       (r.onchange = () => {
@@ -838,21 +1250,16 @@ function buildForm() {
         saveCfg();
       }),
   );
-  document
-    .querySelectorAll("#c-kinds [data-kind]")
-    .forEach((b) => (b.onclick = () => setKind(b.dataset.kind)));
-  document.querySelectorAll("#c-relpick [data-rel]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        const cur = lines($("c-deprel").value),
-          r = b.dataset.rel;
-        $("c-deprel").value = (
-          cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r]
-        ).join(", ");
-        saveCfg();
-      }),
-  );
+  $("c-rels").addEventListener("change", (e) => {
+    const cur = wordList($("c-deprel").value),
+      r = e.target.value;
+    $("c-deprel").value = joinList(
+      e.target.checked ? [...new Set([...cur, r])] : cur.filter((x) => x !== r),
+    );
+  });
+  $("c-deprel").addEventListener("input", syncRels);
   $("c-language").addEventListener("change", modelWarn);
+  $("zero-rules").addEventListener("input", modeShown);
   $("c-parser-pos").addEventListener("change", parserStagesShown);
   $("files-settings").addEventListener("change", () => {
     pendingCfg = null;
@@ -870,8 +1277,17 @@ function buildForm() {
   $("cfg-form").addEventListener("change", () => {
     pendingCfg = null;
     saveCfg();
+    showProblems();
   });
-  $("cfg-form").addEventListener("input", saveCfg);
+  $("cfg-form").addEventListener("input", () => {
+    saveCfg();
+    clearTimeout(showProblems.t);
+    showProblems.t = setTimeout(showProblems, 400);
+  });
+  $("find-preview").onclick = () => {
+    location.hash = "#run";
+    $("preview-btn").click();
+  };
   $("cfg-save").onclick = () =>
     download(
       "settings.json",
@@ -940,14 +1356,17 @@ function showRun(r) {
     stat(rep.documents, "documents") +
     stat(rep.slots, "tokens") +
     stat(`${rep.applied} (${pct}%)`, "with a variant") +
-    stat(`${r.seconds} s`, "run time");
+    stat(`${r.seconds} s`, "run time") +
+    (rep.device
+      ? stat(rep.worker ? `${rep.device} (remote)` : rep.device, "device")
+      : "");
   out.append(mk("div", "flex flex-wrap gap-3", html));
   if (!rep.slots)
     out.append(
       mk(
         "p",
         "warn text-xs",
-        `No tokens found. Check that Parser language (${esc($("c-language").value)}) is the language of the texts, and the token rules (part of speech, lemmas, pattern, relation, features). Lemmas are dictionary forms as the parser writes them (the lemma column of a small run shows them).`,
+        `No tokens found. Check that the parser language, ${esc($("c-language").value)}, is the language of the texts. Check the token rules on What to find. Lemmas are dictionary forms as the parser writes them; the lemma column of a small run shows them.`,
       ),
     );
   else if (S.files?.chars > 2000 * rep.slots)
@@ -979,7 +1398,7 @@ function showRun(r) {
       mk(
         "p",
         "warn text-xs",
-        `Variants with no group (put in "${esc($("c-groupdef").value || "other")}"): ${esc(
+        `Variants with no group, put in "${esc($("c-groupdef").value || "other")}": ${esc(
           Object.entries(rep.ungrouped)
             .map(([k, n]) => `${k} (${n})`)
             .join(", "),
@@ -991,7 +1410,7 @@ function showRun(r) {
       mk(
         "p",
         "warn text-xs",
-        `No metadata row for: ${esc(rep.metadata_missing.join(", "))}. Check the document id column.`,
+        `No speaker sheet row for: ${esc(rep.metadata_missing.join(", "))}. Check the document id column.`,
       ),
     );
   const links = mk("div", "flex flex-wrap gap-2 items-center");
@@ -1041,9 +1460,188 @@ function showPreview(r) {
     .join("");
   const box = mk("div", "overflow-x-auto");
   box.id = "preview-kwic";
-  box.innerHTML = `<table><thead><tr><th>before</th><th>token</th><th>after</th><th>variant</th>${rest.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
+  box.innerHTML = `<table><thead><tr><th>before</th><th>token</th><th>after</th><th>variant</th>${rest.map((c) => `<th>${esc(colName(c))}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
   out.append(box);
 }
+// ---- where to run: device choice and optional remote worker; token kept per tab only ----
+const WHERE = {
+  get() {
+    const w = JSON.parse(localStorage.getItem(KEY + "where") || "{}");
+    return {
+      device: w.on ? "remote" : w.device || "auto",
+      url: w.url || "",
+      token: sessionStorage.getItem(KEY + "wtoken") || "",
+    };
+  },
+  save() {
+    localStorage.setItem(
+      KEY + "where",
+      JSON.stringify({
+        device: $("run-device").value,
+        url: $("rw-url").value.trim(),
+      }),
+    );
+    sessionStorage.setItem(KEY + "wtoken", $("rw-token").value.trim());
+    whereShow();
+  },
+};
+function whereBody() {
+  const w = WHERE.get();
+  return {
+    // worker resolves its own device; a CPU Colab machine is allowed
+    device: w.device === "remote" ? "auto" : w.device,
+    ...(w.device === "remote" && w.url
+      ? { remote: { url: w.url, token: w.token } }
+      : {}),
+  };
+}
+function whereShow() {
+  const w = WHERE.get();
+  const on = w.device === "remote";
+  $("rw-box").classList.toggle("hidden", !on);
+  const dev = { auto: "auto device", cpu: "CPU", gpu: "GPU" }[w.device];
+  $("where-now").textContent = on
+    ? w.url
+      ? "remote worker"
+      : "remote worker, not connected"
+    : `this computer, ${dev}`;
+}
+(function whereInit() {
+  const w = WHERE.get();
+  $("run-device").value = w.device;
+  $("rw-url").value = w.url;
+  $("rw-token").value = w.token;
+  ["run-device", "rw-url", "rw-token"].forEach(
+    (id) => ($(id).onchange = WHERE.save),
+  );
+  whereShow();
+  api("/api/device")
+    .then(
+      (d) =>
+        ($("dev-info").textContent = d.gpu
+          ? `This server has a GPU: ${d.name}`
+          : "This server has no GPU."),
+    )
+    .catch(() => {});
+  $("rw-test").onclick = async () => {
+    WHERE.save();
+    const w = WHERE.get();
+    $("rw-status").textContent = "Testing";
+    try {
+      const h = await post("/api/worker/test", { url: w.url, token: w.token });
+      $("rw-status").textContent = h.gpu
+        ? `Connected. GPU: ${h.name}`
+        : "Connected. Worker has no GPU.";
+    } catch (e) {
+      $("rw-status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    }
+  };
+})();
+// ---- Colab worker through the server's Colab CLI: sign in with a pasted code, then start/stop ----
+const COLAB = {
+  timer: null,
+  show(st) {
+    const w = st.worker || {};
+    $("cl-login").textContent = st.signed_in
+      ? "Sign in again"
+      : "Sign in to Google";
+    $("cl-who").textContent = !st.cli
+      ? "Colab CLI missing on this server."
+      : st.signed_in
+        ? "Signed in."
+        : "";
+    $("cl-code-box").classList.toggle("hidden", !st.waiting_code);
+    const busy = w.phase === "starting";
+    $("cl-start").disabled = !st.signed_in || busy;
+    $("cl-stop").classList.toggle(
+      "hidden",
+      !["starting", "ready"].includes(w.phase),
+    );
+    $("cl-status").innerHTML =
+      w.phase === "error"
+        ? `<span class="err">${esc(w.message)}</span>`
+        : w.phase === "ready"
+          ? `Worker ready. Machine: ${esc(w.gpu)}.`
+          : esc(w.message || "") +
+            (busy && w.left != null
+              ? w.left > 0
+                ? ` (${aboutTime(w.left)} left)`
+                : " (taking longer than usual)"
+              : "");
+    if (w.phase === "ready" && w.url && $("rw-url").value !== w.url) {
+      $("rw-url").value = w.url;
+      $("rw-token").value = w.token;
+      $("run-device").value = "remote";
+      WHERE.save();
+    }
+    clearTimeout(this.timer);
+    if (busy) this.timer = setTimeout(() => this.poll(), 3000);
+  },
+  async poll() {
+    try {
+      this.show(await api("/api/colab/status"));
+    } catch (e) {
+      $("cl-status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    }
+  },
+};
+(function colabInit() {
+  $("cl-login").onclick = async () => {
+    // Open the tab inside the click so popup blockers allow it.
+    const tab = window.open("about:blank", "_blank");
+    $("cl-who").textContent = "Opening Google sign-in";
+    try {
+      const r = await post("/api/colab/login", {});
+      if (tab) tab.location = r.url;
+      else window.open(r.url, "_blank");
+      $("cl-who").textContent =
+        "Allow access in the new tab, then paste the code.";
+      $("cl-code-box").classList.remove("hidden");
+      $("cl-code").focus();
+    } catch (e) {
+      tab?.close();
+      $("cl-who").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    }
+  };
+  $("cl-code-send").onclick = async () => {
+    $("cl-who").textContent = "Checking code";
+    try {
+      await post("/api/colab/code", { code: $("cl-code").value });
+      $("cl-code").value = "";
+    } catch (e) {
+      $("cl-who").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+      return;
+    }
+    COLAB.poll();
+  };
+  // A false return from onkeydown cancels every non-Enter key, paste included.
+  $("cl-code").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("cl-code-send").click();
+  });
+  $("cl-start").onclick = async () => {
+    try {
+      COLAB.show({
+        cli: true,
+        signed_in: true,
+        worker: await post("/api/colab/start", { gpu: $("cl-gpu").value }),
+      });
+    } catch (e) {
+      $("cl-status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    }
+  };
+  $("cl-stop").onclick = async () => {
+    await post("/api/colab/stop", {}).catch(() => {});
+    $("rw-url").value = "";
+    $("rw-token").value = "";
+    WHERE.save();
+    COLAB.poll();
+  };
+  $("run-device").addEventListener(
+    "change",
+    () => $("run-device").value === "remote" && COLAB.poll(),
+  );
+  if (WHERE.get().device === "remote") COLAB.poll();
+})();
 // runJob posts settings to a tagger route with progress, Stop, and status; preview and full run share it
 async function runJob(url, onDone) {
   if (!S.files) {
@@ -1072,7 +1670,10 @@ async function runJob(url, onDone) {
     const p = await api(`/api/progress/${run.id}`).catch(() => ({}));
     if (!running) return;
     const s = Math.round((Date.now() - t0) / 1000);
-    if (p.total) {
+    if (p.stage) {
+      bar.firstElementChild.style.width = "100%";
+      $("run-status").textContent = `${p.stage}, ${s} s`;
+    } else if (p.total) {
       bar.firstElementChild.style.width = `${(100 * p.done) / p.total}%`;
       $("run-status").textContent =
         `Document ${Math.min(p.done + 1, p.total)} of ${p.total}, ${s} s`;
@@ -1080,7 +1681,11 @@ async function runJob(url, onDone) {
   }, 1000);
   try {
     onDone(
-      await run.post(url, { state: files.state, config: getConfig() }),
+      await run.post(url, {
+        state: files.state,
+        config: getConfig(),
+        ...whereBody(),
+      }),
       files,
     );
   } catch (e) {
@@ -1185,12 +1790,12 @@ async function drawReview(fresh) {
         `<tr data-row="${x.row}" class="${e.exclude ? "opacity-40" : ""}"><td><input type="checkbox" class="rv-keep" ${e.exclude ? "" : "checked"} aria-label="keep token ${x.row + 1}"></td>` +
         `<td class="kl"><span>${esc(x.left.slice(-80))}</span></td><td class="ks">${esc(x.slot)}</td><td>${esc(x.right.slice(0, 80))}</td>` +
         `<td><input class="rv-var w-28${e.variant ? " font-semibold" : ""}" list="rv-variants" value="${esc(v)}" data-orig="${esc(x.variant)}" aria-label="variant of token ${x.row + 1}" ${e.exclude ? "disabled" : ""}></td>` +
-        `<td>${esc(x.doc)}</td><td>${esc(x.lemma)}</td><td>${esc(x.upos)}</td></tr>`
+        `<td>${esc(x.doc)}</td><td>${esc(x.lemma)}</td><td>${esc(x.part_of_speech)}</td></tr>`
       );
     })
     .join("");
   $("rv-table").innerHTML =
-    `<table id="rv-grid"><thead><tr><th>keep</th><th>before</th><th>token</th><th>after</th><th>variant</th><th>doc</th><th>lemma</th><th>upos</th></tr></thead><tbody>${body}</tbody></table>`;
+    `<table id="rv-grid"><thead><tr><th>keep</th><th>before</th><th>token</th><th>after</th><th>variant</th><th>document</th><th>lemma</th><th>part_of_speech</th></tr></thead><tbody>${body}</tbody></table>`;
   rvStatus();
 }
 $("rv-table").addEventListener("change", (e) => {
@@ -1290,7 +1895,7 @@ async function loadModels() {
       const tr = mk("tr");
       tr.innerHTML = `<td>${esc(m.name)}</td><td>${esc(m.architecture || "")}</td><td>${esc(m.labels.join(" "))}</td><td>${m.mb}</td><td>${esc(m.repo_id || m.source || "bundled")}</td>
                         <td>${
-                          m.builtin
+                          !m.path
                             ? `<a class="chip" href="https://huggingface.co/${esc(m.repo_id)}">Model card</a>`
                             : `<a class="chip" href="/api/models/${encodeURIComponent(m.name)}/download" download>zip</a> <button class="chip" type="button" data-del="${esc(m.name)}">delete</button>`
                         }</td>`;
@@ -1359,7 +1964,9 @@ $("hf-form").onsubmit = async (e) => {
 // ---- analysis ----
 const AN = {
   loaded: null,
+  loading: null,
   info: null,
+  steps: [],
   kind: "summary",
   derive: [],
   filters: [],
@@ -1372,13 +1979,14 @@ const ALL_TOKENS_LABEL = "All tokens after filters";
 const KINDS = [
   {
     kind: "rates",
-    name: "Vertical bar chart",
-    outcomeAxis: RATE_AXIS,
+    name: "Rate bar chart",
+    outcomeAxis: "Percent with",
     params: [
-      { key: "by0", label: "X-axis", type: "factor", required: true },
+      { key: "by0", label: "Category", type: "factor", required: true },
       {
         key: "by1",
-        label: "Legend (optional)",
+        label: "Legend",
+        note: "Optional.",
         type: "factor",
         optional: true,
       },
@@ -1386,6 +1994,7 @@ const KINDS = [
   },
   {
     kind: "collocates",
+    term: "collocate",
     name: "Horizontal bar chart",
     outcomeAxis: "X-axis · Percent with",
     params: [
@@ -1418,7 +2027,8 @@ const KINDS = [
     params: [
       {
         key: "by",
-        label: "Y-axis (optional)",
+        label: "Y-axis",
+        note: "Optional.",
         type: "factor",
         optional: true,
       },
@@ -1435,7 +2045,7 @@ const KINDS = [
         key: "speaker",
         label: "Speaker or document column",
         type: "factor",
-        def: "doc",
+        def: "document",
       },
       {
         key: "unit",
@@ -1451,13 +2061,15 @@ const KINDS = [
   },
   {
     kind: "trend",
+    term: "trend",
     name: "Line chart",
     outcomeAxis: RATE_AXIS,
     params: [
       { key: "x", label: "X-axis", type: "numeric", required: true },
       {
         key: "by",
-        label: "Legend (optional)",
+        label: "Legend",
+        note: "Optional.",
         type: "factor",
         optional: true,
       },
@@ -1466,12 +2078,14 @@ const KINDS = [
   },
   {
     kind: "speakers",
+    term: "speakers",
     name: "Dot plot",
     outcomeAxis: RATE_AXIS,
     params: [
       {
         key: "by",
-        label: "X-axis (optional)",
+        label: "X-axis",
+        note: "Optional.",
         type: "factor",
         optional: true,
       },
@@ -1479,7 +2093,7 @@ const KINDS = [
         key: "speaker",
         label: "Speaker column",
         type: "factor",
-        def: "doc",
+        def: "document",
       },
       {
         key: "min_slots",
@@ -1491,13 +2105,15 @@ const KINDS = [
   },
   {
     kind: "ca",
-    name: "Scatterplot (correspondence map)",
+    term: "ca",
+    name: "Correspondence map",
     allVariants: true,
     params: [
-      { key: "by0", label: "Rows: factor", type: "factor", def: "doc" },
+      { key: "by0", label: "Rows: factor", type: "factor", def: "document" },
       {
         key: "by1",
-        label: "Combined with (optional)",
+        label: "Combined with",
+        note: "Optional.",
         type: "factor",
         optional: true,
       },
@@ -1506,16 +2122,18 @@ const KINDS = [
   },
   {
     kind: "summary",
+    term: "summary",
     name: "Count table",
     tableOnly: true,
     params: [],
   },
   {
     kind: "chisq",
+    term: "chisq",
     name: "Chi-square results table",
     tableOnly: true,
     params: [
-      { key: "factors", label: "Factors", type: "factors" },
+      { key: "factors", label: "Factors", type: "factors", term: "factor" },
       {
         key: "table",
         label: "Test",
@@ -1529,16 +2147,18 @@ const KINDS = [
   },
   {
     kind: "logit",
+    term: "logit",
     name: "Odds ratio table",
     tableOnly: true,
     params: [
-      { key: "factors", label: "Factors", type: "factors" },
+      { key: "factors", label: "Factors", type: "factors", term: "factor" },
       {
         key: "cluster",
-        label:
-          "Speaker column: corrects for many tokens per speaker (none = off)",
+        term: "cluster",
+        label: "Speaker column",
+        note: "Corrects for many tokens per speaker. None turns it off.",
         type: "factor",
-        def: "doc",
+        def: "document",
         optional: true,
       },
     ],
@@ -1557,10 +2177,21 @@ async function loadAnalysis() {
   const has = !!S.model;
   $("an-empty").classList.toggle("hidden", has);
   $("an-main").classList.toggle("hidden", !has);
-  if (!has || AN.loaded === S.model.state) return;
+  if (!has || AN.loaded === S.model.state || AN.loading === S.model.state)
+    return;
+  const state = (AN.loading = S.model.state);
+  // Old header and steps would match the next run's checks while the new state loads.
+  $("an-info").textContent = "Loading tokens…";
+  $("a-steps").replaceChildren();
+  AN.steps = [];
+  $("a-runall").disabled = true;
+  $("a-suggest-status").textContent = "";
+  let info;
   try {
-    AN.info = await api(`/api/analysis/factors?state=${S.model.state}`);
+    info = await api(`/api/analysis/factors?state=${state}`);
   } catch (e) {
+    if (AN.loading !== state) return;
+    AN.loading = null;
     $("an-empty").innerHTML =
       `Results expired on the server (${esc(e.message)}). Run the model again.`;
     $("an-empty").classList.remove("hidden");
@@ -1569,24 +2200,18 @@ async function loadAnalysis() {
     saveS();
     return;
   }
-  AN.loaded = S.model.state;
-  const i = AN.info;
+  if (AN.loading !== state) return;
+  AN.loading = null;
+  AN.loaded = state;
+  AN.info = info;
+  const i = info;
   $("an-info").textContent =
     `${i.slots} tokens, ${i.report?.applied ?? "?"} with an overt variant, ${i.report?.documents ?? "?"} documents` +
     "." +
     (i.report?.review
-      ? ` Corrected by hand: ${i.report.review.excluded} tokens dropped, ${i.report.review.changed} variants changed (step 3).`
+      ? ` Corrected by hand: ${i.report.review.excluded} tokens dropped, ${i.report.review.changed} variants changed on the Run tab.`
       : "");
   $("an-csv").href = `/api/states/${S.model.state}/tokens.csv`;
-  const required =
-    S.model.demo === "spanish"
-      ? ["Corpus", "Gender", "Birth_year", "upos", "lemma"]
-      : ["Genre", "variant_group", "lemma"];
-  $("an-demo").classList.toggle(
-    "hidden",
-    !S.model.demo ||
-      !required.every((name) => i.factors.some((f) => f.name === name)),
-  );
   const o = $("a-outcome");
   o.replaceChildren(new Option(anyOutcome(i.zero), "__any__"));
   for (const variant of i.variants) o.append(new Option(variant, variant));
@@ -1603,6 +2228,7 @@ async function loadAnalysis() {
       groups.append(option);
     }
   }
+  loadSuggestions();
   $("a-denom").value = "";
   AN.previousOutcome = "__any__";
   AN.filters = [];
@@ -1667,18 +2293,40 @@ function drawKinds() {
   }
   select.replaceChildren(charts, tables);
   select.value = AN.kind;
+  drawKindAbout();
   drawParams();
   optsSummary();
 }
+function drawKindAbout() {
+  const k = KINDS.find((x) => x.kind === AN.kind);
+  const box = $("a-kind-about");
+  box.replaceChildren();
+  if (!k.term) return;
+  box.append(GLOSS[k.term][1]);
+  if (k.term === "chisq")
+    box.append(" Read the ", termTip("p", "p value"), ".");
+  if (k.term === "logit")
+    box.append(
+      " Read the ",
+      termTip("p", "p value"),
+      " and ",
+      termTip("odds", "odds ratio"),
+      ".",
+    );
+}
 $("a-kinds").onchange = () => {
   AN.kind = $("a-kinds").value;
+  drawKindAbout();
   drawParams();
   optsSummary();
 };
 function factorDefault(p) {
   return p.def === "lemma" && !factorNames(false).includes("lemma")
-    ? "slot"
+    ? "token"
     : p.def;
+}
+function factorAbout(name) {
+  return (AN.info?.factors || []).find((f) => f.name === name)?.about || "";
 }
 function factorSelect(id, names, def, optional, required = false) {
   const s = mk("select");
@@ -1686,7 +2334,11 @@ function factorSelect(id, names, def, optional, required = false) {
   if (optional || required)
     s.append(new Option(required ? "Choose a column" : "None", ""));
   s.required = required;
-  for (const n of names) s.append(new Option(n, n));
+  for (const n of names) {
+    const o = new Option(n, n);
+    o.title = factorAbout(n);
+    s.append(o);
+  }
   if (def && names.includes(def)) s.value = def;
   return s;
 }
@@ -1702,7 +2354,9 @@ function drawParams() {
   const names = factorNames(false);
   for (const p of k.params) {
     const w = mk("label");
-    w.append(mk("span", "lbl", esc(p.label)));
+    const lbl = mk("span", "lbl");
+    lbl.append(p.term || p.note ? termTip(p.term, p.label, p.note) : p.label);
+    w.append(lbl);
     const id = `p-${p.key}`;
     if (p.type === "factor" || p.type === "numeric")
       w.append(
@@ -1735,10 +2389,10 @@ function drawParams() {
       const c = mk("div", "checks");
       c.id = id;
       c.innerHTML = names
-        .filter((n) => n !== "doc" && n !== "slot")
+        .filter((n) => n !== "document" && n !== "token")
         .map(
           (n) =>
-            `<label><input type="checkbox" value="${esc(n)}"> ${esc(n)}</label>`,
+            `<label title="${esc(factorAbout(n))}"><input type="checkbox" value="${esc(n)}"> ${esc(n)}</label>`,
         )
         .join("");
       w.className = "w-full";
@@ -1860,7 +2514,6 @@ function drawDerive() {
     spec.type = "text";
     spec.className = "w-80";
     if (d.type === "bin") {
-      spec.placeholder = "cut points, e.g. 0, 35, 55, 120";
       spec.value = (d.edges || []).join(", ");
       spec.oninput = () => {
         d.edges = spec.value
@@ -1870,7 +2523,6 @@ function drawDerive() {
           .filter((x) => !isNaN(x));
       };
     } else {
-      spec.placeholder = "old => new, old => new";
       spec.value = Object.entries(d.map || {})
         .map(([a, b]) => `${a} => ${b}`)
         .join(", ");
@@ -1894,6 +2546,17 @@ function drawDerive() {
       s,
       mk("span", "hint", "into"),
       name,
+      d.type === "bin"
+        ? termTip(
+            null,
+            "cut at",
+            "Numbers separated by commas. Example: [[0, 35, 55, 120]]",
+          )
+        : termTip(
+            null,
+            "renaming",
+            "Write old => new, separated by commas. Example: [[Bogota => urban]], [[Cali => urban]]",
+          ),
       spec,
       x,
     );
@@ -1952,7 +2615,7 @@ function analysisSettings(kind, params) {
   if (params.outcome !== "__any__") {
     const outcome =
       params.outcome_column === "variant_group"
-        ? `${params.outcome} (variant group)`
+        ? `variant group ${params.outcome}`
         : params.outcome;
     fields.push(setting(k.outcomeAxis || OUTCOME_LABEL, outcome));
   }
@@ -2001,6 +2664,74 @@ async function showAnalysis(state, kind, title, params) {
   renderItems(card, r.items);
   $("a-results").prepend(card);
 }
+const kindName = (kind) => KINDS.find((k) => k.kind === kind)?.name || kind;
+async function loadSuggestions() {
+  const list = $("a-steps");
+  list.replaceChildren();
+  AN.steps = [];
+  $("a-runall").disabled = true;
+  const state = S.model.state;
+  let steps;
+  try {
+    steps = (await api(`/api/analysis/recommend?state=${state}`)).steps;
+  } catch (e) {
+    if (S.model?.state !== state) return;
+    $("a-suggest-status").innerHTML =
+      `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  if (S.model?.state !== state) return;
+  AN.steps = steps;
+  AN.stepsState = state;
+  AN.steps.forEach((st, i) => {
+    const li = mk("li", "space-y-1");
+    const head = mk("div", "flex flex-wrap items-center gap-2");
+    const b = mk("span", "font-semibold", `${i + 1}. ${esc(st.title)}`);
+    const kt = KINDS.find((k) => k.kind === st.kind)?.term;
+    const kn = mk("span", "text-xs muted");
+    kn.append(kt ? termTip(kt, kindName(st.kind)) : kindName(st.kind));
+    head.append(b, kn);
+    const run = mk("button", "chip", "Run");
+    run.type = "button";
+    run.dataset.step = i;
+    run.onclick = () => runSteps([i]);
+    head.append(run);
+    li.append(head, mk("p", "hint", esc(st.why)));
+    list.append(li);
+  });
+  $("a-runall").disabled = !AN.steps.length;
+  $("a-suggest-status").textContent = "";
+}
+async function runSteps(which) {
+  const btn = $("a-runall");
+  const steps = AN.steps,
+    state = AN.stepsState;
+  if (!which.length || state !== S.model?.state) return;
+  btn.disabled = true;
+  try {
+    // Cards prepend, so run last first to keep suggestion order top-down.
+    for (const i of [...which].reverse()) {
+      if (S.model?.state !== state) return;
+      const st = steps[i];
+      $("a-suggest-status").textContent = `Running ${i + 1}. ${st.title}`;
+      await showAnalysis(
+        state,
+        st.kind,
+        `Suggested ${i + 1}: ${st.title}`,
+        st.params,
+      );
+    }
+    $("a-suggest-status").textContent =
+      `${which.length} result${which.length > 1 ? "s" : ""} below.`;
+  } catch (e) {
+    if (S.model?.state === state)
+      $("a-suggest-status").innerHTML =
+        `<span class="err">${esc(e.message)}</span>`;
+  } finally {
+    btn.disabled = !AN.steps.length || AN.stepsState !== S.model?.state;
+  }
+}
+$("a-runall").onclick = () => runSteps(AN.steps.map((_, i) => i));
 $("a-run").onclick = async () => {
   for (const select of $("a-params").querySelectorAll("select[required]")) {
     if (!select.reportValidity()) return;
@@ -2023,102 +2754,10 @@ $("a-run").onclick = async () => {
     btn.disabled = false;
   }
 };
-function demoAnalyses(study, zero) {
-  const any = { outcome: "__any__", zero };
-  if (study === "spanish") {
-    return [
-      [
-        "chisq",
-        "Intensification by gender and city",
-        { ...any, factors: ["Gender", "Corpus"] },
-      ],
-      [
-        "logit",
-        "Odds of intensification by gender and part of speech",
-        {
-          ...any,
-          factors: ["Gender", "upos"],
-          cluster: "doc",
-        },
-      ],
-      [
-        "speakers",
-        "Speaker rates by city",
-        { ...any, speaker: "doc", by: "Corpus" },
-      ],
-      [
-        "trend",
-        "Intensification by birth year",
-        { ...any, x: "Birth_year", width: 20 },
-      ],
-      [
-        "collocates",
-        "Words that take intensifiers",
-        { ...any, column: "lemma" },
-      ],
-      [
-        "ca",
-        "Correspondence map of cities and intensifiers",
-        { ...any, by: ["Corpus"], top: 6 },
-      ],
-    ];
-  }
-  const filters = { variant_group: ["Contracted", "Full not"] };
-  const base = {
-    outcome: "Contracted",
-    outcome_column: "variant_group",
-    zero,
-    filters,
-  };
-  return [
-    ["summary", "Demo: surface forms", any],
-    ["rates", "Demo: contraction by genre", { ...base, by: ["Genre"] }],
-    [
-      "rates",
-      "Demo: contraction by auxiliary and genre",
-      {
-        ...base,
-        by: ["Genre", "lemma"],
-        filters: { ...filters, lemma: ["be", "do"] },
-      },
-    ],
-    [
-      "variants",
-      "Demo: negator shares by genre",
-      {
-        ...any,
-        filters,
-        by: "Genre",
-        form_column: "variant_group",
-        unit: "document",
-      },
-    ],
-  ];
-}
-
-$("an-demo").onclick = async () => {
-  const btn = $("an-demo");
-  const { state, demo } = S.model;
-  const recipes = demoAnalyses(demo, AN.info.zero);
-  btn.disabled = true;
-  $("a-status").textContent = "Preparing demo results";
-  $("a-results").innerHTML = "";
-  try {
-    for (const [kind, title, params] of recipes)
-      await showAnalysis(state, kind, title, params);
-    const count = demo === "spanish" ? "Six" : "Four";
-    $("a-status").textContent =
-      `${count} demo results. Review candidate tokens before interpreting rates.`;
-  } catch (e) {
-    $("a-status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
-  } finally {
-    btn.disabled = false;
-  }
-};
-
 // ---- start ----
 (async () => {
   buildForm();
+  addTerms();
   try {
     const h = await api("/health");
     const v = h.versions || {};
@@ -2150,6 +2789,7 @@ $("an-demo").onclick = async () => {
     });
   }
   setConfig(pendingCfg);
+  showProblems();
   if (S.model)
     $("run-status").innerHTML =
       `Last results kept. <a class="underline" href="#analysis">Go to step 4: Analysis</a>`;

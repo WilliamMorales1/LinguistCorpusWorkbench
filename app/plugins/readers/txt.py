@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from app.plugins.readers._util import decode, doc
 
 
@@ -7,7 +9,7 @@ class TxtReader:
     name = "txt"
     version = "1"
     extensions = (".txt",)
-    options = {}
+    options: ClassVar[dict[str, str]] = {}
 
     def read(self, filename, data, options=None):
         yield doc(self, filename, decode(data))

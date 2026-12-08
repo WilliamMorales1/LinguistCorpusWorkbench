@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import ClassVar
 
 from app.plugins.readers._util import decode, doc
 
@@ -29,7 +30,7 @@ class JsonReader:
     name = "json"
     version = "1"
     extensions = (".json", ".jsonl", ".ndjson")
-    options = {
+    options: ClassVar[dict[str, str]] = {
         "text_path": "dotted path to text, e.g. data.body (default: guessed)",
         "id_path": "dotted path used as doc_id",
     }

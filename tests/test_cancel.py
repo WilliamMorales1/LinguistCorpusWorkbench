@@ -5,6 +5,7 @@ import time
 import uuid
 
 import pytest
+
 from app import cancel, jobs
 
 
@@ -49,7 +50,7 @@ def test_stop_kills_job_child():
                 rid,
                 lambda: jobs.run("tests.test_cancel:nap", {"seconds": 30}, timeout=20),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             out["exc"] = exc
         out["s"] = time.time() - t0
 

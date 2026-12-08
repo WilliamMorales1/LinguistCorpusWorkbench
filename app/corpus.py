@@ -61,7 +61,7 @@ def read_files(files, readers, fallback, settings=None):
     for filename, data in files:
         try:
             members = list(expand(filename, data))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             errors.append({"filename": filename, "stage": "read", "error": str(exc)})
             continue
         for name, raw in members:
@@ -75,7 +75,7 @@ def read_files(files, readers, fallback, settings=None):
                         {**options.get("*", {}), **options.get(ext.lstrip("."), {})},
                     )
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 errors.append(
                     {
                         "filename": name,

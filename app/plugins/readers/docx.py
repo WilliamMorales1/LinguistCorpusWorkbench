@@ -1,4 +1,5 @@
 import io
+from typing import ClassVar
 
 from app.plugins.readers._util import doc
 
@@ -9,7 +10,7 @@ class DocxReader:
     name = "docx"
     version = "1"
     extensions = (".docx",)
-    options = {}
+    options: ClassVar[dict[str, str]] = {}
 
     def read(self, filename, data, options=None):
         import docx

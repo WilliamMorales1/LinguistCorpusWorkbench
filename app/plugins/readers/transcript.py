@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 """Transcript readers: ELAN .eaf, Praat .TextGrid, CHAT .cha, subtitles .srt/.vtt, TEI XML; one document per speaker by default."""
 
 import re
@@ -111,7 +113,7 @@ def to_docs(reader, filename, tr, options):
 class _Base:
     version = "1"
     default_split = "speaker"
-    options = {
+    options: ClassVar[dict[str, str]] = {
         "split": SPLIT_OPTION,
         "speakers": "list of speakers to keep (default all)",
     }
@@ -129,7 +131,7 @@ class EafReader(_Base):
 
     name = "eaf"
     extensions = (".eaf",)
-    options = {
+    options: ClassVar[dict[str, str]] = {
         **_Base.options,
         "tiers": "list of tier ids to read (default: tiers without a parent)",
     }
@@ -193,7 +195,10 @@ class TextGridReader(_Base):
 
     name = "textgrid"
     extensions = (".textgrid",)
-    options = {**_Base.options, "tiers": "list of tier names to read (default all)"}
+    options: ClassVar[dict[str, str]] = {
+        **_Base.options,
+        "tiers": "list of tier names to read (default all)",
+    }
 
     def parse(self, data, options):
         text = (
@@ -259,7 +264,7 @@ class ChatReader(_Base):
 
     name = "cha"
     extensions = (".cha",)
-    options = {
+    options: ClassVar[dict[str, str]] = {
         **_Base.options,
         "omitted": "restore (default: goin(g) -> going) | drop (goin(g) -> goin)",
         "keep_codes": "true keeps CHAT codes as written",

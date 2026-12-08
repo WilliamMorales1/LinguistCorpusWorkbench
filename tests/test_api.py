@@ -91,11 +91,21 @@ def test_upload_model_analysis(client):
         and meta["parent"] == up["state"]
         and meta["config"]["language"] == "es"
         and "stanza" in meta["versions"]
+        and meta["time_columns"] == []
     )
     f = client.get("/api/analysis/factors", params={"state": m["state"]}).json()
-    assert f["variants"] == ["muy", "tan"] and {"g", "copula", "lemma"} <= {
-        x["name"] for x in f["factors"]
-    }
+    names = [x["name"] for x in f["factors"]]
+    assert f["variants"] == ["muy", "tan"] and {"g", "has_copula", "lemma"} <= set(
+        names
+    )
+    # metadata first, then doc, then parser columns
+    assert names.index("g") < names.index("document") < names.index("part_of_speech")
+    assert names.index("part_of_speech") < names.index("features")
+    about = {x["name"]: x["about"] for x in f["factors"]}
+    assert about["relation"] and about["g"] == ""
+    rec = client.get("/api/analysis/recommend", params={"state": m["state"]}).json()
+    assert [x["kind"] for x in rec["steps"]][:2] == ["summary", "variants"]
+    assert all({"kind", "params", "title", "why"} <= x.keys() for x in rec["steps"])
     a = client.post(
         "/api/analysis/rates", json={"state": m["state"], "params": {"by": ["g"]}}
     )
@@ -118,7 +128,10 @@ def test_upload_model_analysis(client):
     assert export.headers["content-disposition"] == 'attachment; filename="tokens.csv"'
     expected = csv.splitlines()
     expected[0] = (
-        expected[0].replace(",slot,", ",token,").replace(",slot_at,", ",token_offset,")
+        expected[0]
+        .replace("doc,", "document,", 1)
+        .replace(",slot,", ",token,")
+        .replace(",slot_at,", ",token_offset,")
     )
     assert export.text.splitlines() == expected
 
@@ -158,8 +171,8 @@ def test_optional_parser_stages(client):
     r = model(client, up["state"], cfg)
     assert r.status_code == 200, r.text
     cols = set(r.json()["slots"]["columns"])
-    assert {"lemma", "upos", "feats"} <= cols
-    assert not {"deprel", "head_lemma", "copula", "negated"} & cols
+    assert {"lemma", "part_of_speech", "features"} <= cols
+    assert not {"relation", "head_lemma", "has_copula", "negated", "upos"} & cols
 
     no_pos = cfg | {"parser": {"pos": False}}
     r = model(client, up["state"], no_pos)
@@ -172,8 +185,14 @@ def test_optional_parser_stages(client):
     r = model(client, up["state"], no_pos)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["config"]["parser"] == {"pos": False, "depparse": False}
-    assert not {"lemma", "upos", "feats", "deprel"} & set(body["slots"]["columns"])
+    assert body["config"]["parser"] == {
+        "pos": False,
+        "depparse": False,
+        "from_file": False,
+    }
+    assert not {"lemma", "part_of_speech", "features", "relation"} & set(
+        body["slots"]["columns"]
+    )
     r = client.post(
         "/api/analysis/collocates", json={"state": body["state"], "params": {}}
     )
@@ -203,7 +222,15 @@ def test_model_bad_config(client):
         },
     )
     assert r.status_code == 400 and "not found" in r.json()["detail"]
-    r = model(client, up["state"], {"language": "es", "slots": {"upos": ["ADJ"]}})
+    r = model(
+        client,
+        up["state"],
+        {
+            "language": "es",
+            "slots": {"upos": ["ADJ"]},
+            "variants": {"source": "words", "words": []},
+        },
+    )
     assert r.status_code == 400 and "word list is empty" in r.json()["detail"]
     r = model(
         client,
@@ -260,6 +287,7 @@ def test_demo_downloads(client):
     assert (
         cfg["language"] == "en"
         and cfg["variants"]["source"] == "words"
+        and cfg["variants"]["words"].startswith("aren't, isn't,")
         and "gold" not in cfg
     )
     spanish = client.get("/api/demo/config?study=spanish").json()
@@ -268,6 +296,9 @@ def test_demo_downloads(client):
     assert client.get("/api/demo/files/S01.txt?study=spanish").status_code == 200
     assert client.get("/api/demo/files/S01.txt").status_code == 404
     assert client.get("/api/demo/config?study=missing").status_code == 422
+    french = client.get("/api/demo/config?study=french").json()
+    assert french["language"] == "fr" and french["variants"]["scope"] == "linked"
+    assert client.get("/api/demo/files/speakers.csv?study=french").status_code == 200
     default = client.get("/api/config/default").json()
     assert default["slots"]["upos"] == [] and "gold" not in default
     nb = client.get("/api/demo/train.ipynb").json()
@@ -352,7 +383,7 @@ def test_demo_runs_end_to_end(client):
             assert "documents" in items[0]["columns"]
 
 
-def test_review_edits_make_child_state(client):
+def test_review_edits_make_child_state(client, monkeypatch):
     up = upload(
         client,
         [
@@ -416,6 +447,12 @@ def test_review_edits_make_child_state(client):
         and meta["edits"] == edits
         and meta["config"]["language"] == "es"
     )
+    # suggestions reuse the run's stored name judgment, so the name model never loads here
+    from app import colnames
+
+    monkeypatch.setattr(colnames, "time_like", lambda names: 1 / 0)
+    rec = client.get("/api/analysis/recommend", params={"state": r["state"]})
+    assert rec.status_code == 200 and rec.json()["steps"][0]["kind"] == "summary"
     again = client.post(
         "/api/review/rows", json={"state": r["state"], "show": "edited"}
     ).json()
@@ -427,7 +464,8 @@ def test_review_edits_make_child_state(client):
     f = client.get("/api/analysis/factors", params={"state": r["state"]}).json()
     assert f["slots"] == 4 and "slot_at" not in {x["name"] for x in f["factors"]}
     a = client.post(
-        "/api/analysis/rates", json={"state": r["state"], "params": {"by": ["doc"]}}
+        "/api/analysis/rates",
+        json={"state": r["state"], "params": {"by": ["document"]}},
     ).json()
     assert a["items"][0]["data"][0][:3] == ["a", 2, 2]
     import csv
@@ -442,3 +480,36 @@ def test_review_edits_make_child_state(client):
         rows["feo"]["variant"],
         rows["feo"]["variant_group"],
     ) == ("muy", "booster")
+
+
+CONLLU = """# newdoc id = d1
+# text = I won't go.
+1\tI\tI\tPRON\t_\tCase=Nom\t3\tnsubj\t_\t_
+2-3\twon't\t_\t_\t_\t_\t_\t_\t_\t_
+2\two\tqqwill\tAUX\t_\t_\t4\taux\t_\t_
+3\tn't\tnot\tPART\t_\tPolarity=Neg\t4\tadvmod\t_\t_
+4\tgo\tgo\tVERB\t_\t_\t0\troot\t_\tSpaceAfter=No
+5\t.\t.\tPUNCT\t_\t_\t4\tpunct\t_\t_
+
+"""
+
+
+def test_conllu_uses_file_annotation(client):
+    up = upload(client, [("a.conllu", CONLLU.encode())])
+    assert "_conllu" not in up["preview"]["columns"]
+    # "xx" has no parser: only the file annotation can supply the custom lemma
+    cfg = {
+        "language": "xx",
+        "parser": {"from_file": True},
+        "slots": {"lemmas": ["qqwill"]},
+        "variants": {"source": "words", "words": "go", "side": "after", "before": 3},
+    }
+    r = model(client, up["state"], cfg)
+    assert r.status_code == 200, r.text
+    rows = r.json()["slots"]
+    assert rows["shape"][0] == 1 and "_conllu" not in rows["columns"]
+    row = dict(zip(rows["columns"], rows["data"][0]))
+    assert row["slot"] == "wo" and row["lemma"] == "qqwill" and row["variant"] == "go"
+    assert row["relation"] == "aux"
+    cfg["parser"]["from_file"] = False
+    assert model(client, up["state"], cfg).status_code == 400

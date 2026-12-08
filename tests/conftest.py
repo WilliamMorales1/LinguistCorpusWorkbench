@@ -18,8 +18,23 @@ def data_dir(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def client(data_dir):
-    from app import main
     from fastapi.testclient import TestClient
+
+    from app import main
 
     with TestClient(main.app) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _free_pipelines():
+    # In-process Stanza pipelines pile up across tests and hit the 6 GB container cap.
+    yield
+    import ctypes
+    import gc
+
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:
+        pass

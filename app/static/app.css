@@ -23,7 +23,7 @@ body {
   background: var(--panel);
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 12px 16px;
+  padding: 18px 22px;
 }
 .tab,
 #server-badge {
@@ -148,7 +148,10 @@ body select,
 body textarea,
 body input:not([type]),
 body input[type="text"],
-body input[type="number"] {
+body input[type="number"],
+body input[type="url"],
+body input[type="password"],
+body input[type="search"] {
   background-color: var(--raised);
   color: var(--ink);
   font-size: var(--min-text-size);
@@ -168,13 +171,15 @@ input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--accent-bg);
 }
-fieldset {
+/* body prefix beats Tailwind preflight, which zeroes fieldset padding */
+body fieldset {
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 8px 12px 12px;
+  padding: 12px 18px 18px;
 }
-legend {
-  padding: 0 6px;
+body legend {
+  padding: 0 8px;
+  margin-left: -8px;
   font-weight: 600;
   font-size: var(--min-text-size);
 }
@@ -182,12 +187,12 @@ legend {
   display: block;
   font-size: var(--min-text-size);
   color: var(--muted);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 .checks {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 6px 16px;
 }
 .checks label {
   display: inline-flex;
@@ -297,9 +302,41 @@ button.chip {
 }
 details > summary {
   cursor: pointer;
+  width: fit-content;
 }
 .tick:not(:empty) {
   margin-left: 5px;
   color: var(--ok);
   font-size: var(--min-text-size);
+}
+[data-term],
+[data-note] {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+[data-term]:hover,
+[data-note]:hover,
+[data-term]:focus-visible,
+[data-note]:focus-visible {
+  text-decoration-color: var(--accent);
+}
+.term-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+  font-size: var(--min-text-size);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink);
+  pointer-events: none;
+}
+.term-tip[hidden] {
+  display: none;
 }

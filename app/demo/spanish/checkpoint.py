@@ -5,6 +5,8 @@ from threading import Lock
 NAME = "spanish-intensifier-tagger"
 REPO = "Hydragon123/spanish-intensifier-tagger"
 REVISION = "429b8b1ba38d52a0469732111c68e9bc828d3331"
+LABEL = "INT"
+LANGUAGE = "es"
 MISSING = "Spanish checkpoint missing. Open the Spanish demo to download it."
 FILES = [
     "config.json",

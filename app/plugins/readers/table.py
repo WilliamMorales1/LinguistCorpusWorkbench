@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+from typing import ClassVar
 
 import pandas as pd
 
@@ -60,7 +61,7 @@ class CsvReader:
     name = "csv"
     version = "1"
     extensions = (".csv", ".tsv")
-    options = {
+    options: ClassVar[dict[str, str]] = {
         "text_column": "column holding text (default: guessed)",
         "id_column": "column used as doc_id (default: <file>_<row>)",
     }
@@ -84,7 +85,10 @@ class XlsxReader:
     name = "xlsx"
     version = "1"
     extensions = (".xlsx", ".xls")
-    options = {**CsvReader.options, "sheet": "sheet name (default: first)"}
+    options: ClassVar[dict[str, str]] = {
+        **CsvReader.options,
+        "sheet": "sheet name (default: first)",
+    }
 
     def read(self, filename, data, options=None):
         df = pd.read_excel(

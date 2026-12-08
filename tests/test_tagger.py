@@ -1,7 +1,10 @@
 """Tagger rules on a real Stanza parse: word boundaries, window side and scope, slot forms, lemma values, slot modes."""
 
+from typing import ClassVar
+
 import pandas as pd
 import pytest
+
 from app import tagger
 
 DOCS = pd.DataFrame(
@@ -59,7 +62,7 @@ def test_speaker_prefix_long_turn_keeps_speaker():
         start_char = 0
 
     class Sent:
-        tokens = [Token()]
+        tokens: ClassVar[list] = [Token()]
 
     class Parser:
         def __call__(self, text):
@@ -138,9 +141,13 @@ def test_lemma_only_and_feature_rules():
     assert list(out["slot"]) == ["No"]
     out, _ = run({"has_dependent": ["cop"]}, {"words": ["muy"]})
     assert {"grande", "lindo"} <= set(out["slot"])
-    assert {"feats", "head_feats", "subject", "prev_word", "next_word"} <= set(
-        out.columns
-    )
+    assert {
+        "features",
+        "head_features",
+        "subject",
+        "word_before",
+        "word_after",
+    } <= set(out.columns)
 
 
 def test_variant_mode_and_dropped_words():
@@ -151,9 +158,54 @@ def test_variant_mode_and_dropped_words():
     assert sorted(out["variant"].str.lower()) == ["es", "es", "muy", "muy"] and rep[
         "ungrouped"
     ] == {"es": 2}
+    _, rep = run(
+        {"mode": "variants"},
+        {"words": ["muy"], "groups": {"muy": "m"}, "group_default": "m"},
+    )
+    assert "ungrouped" not in rep
     out, rep = run({"upos": ["ADV"]}, {"words": ["muy"]})
     assert (
         "muy" not in set(out["slot"].str.lower()) and rep["dropped_variant_words"] == 2
     )
     out, rep = run({"upos": ["ADV"], "lemmas": ["mucho"]}, {"words": ["muy"]})
     assert len(out) == 2
+
+
+def test_variant_mode_zero_rules():
+    # zero rules add tokens with no variant in reach: rarísima (no muy), not grande (muy is its dependent)
+    out, rep = run(
+        {"mode": "variants", "zero": {"upos": ["ADJ"]}},
+        {"words": ["muy"], "scope": "dependents", "side": "both"},
+    )
+    got = list(zip(out["slot"], out["variant"]))
+    assert ("rarísima", "zero") in got and ("grande", "zero") not in got, got
+    assert rep["slots"] - rep["applied"] == sum(v == "zero" for _, v in got)
+    with pytest.raises(ValueError, match="Dependency"):
+        tagger.parser_stages(
+            tagger.merge_config(
+                {
+                    "parser": {"pos": True, "depparse": False},
+                    "slots": {"mode": "variants", "zero": {"deprel": ["acl:relcl"]}},
+                }
+            )
+        )
+
+
+def test_words_list_escapes():
+    text = "muy, sí\\, claro\na\\\\b,, x\\y"
+    assert tagger.words_list(text) == ["muy", "sí, claro", "a\\b", "x\\y"]
+    assert tagger.words_list(["a, b"]) == ["a, b"]
+
+
+def test_model_fields_become_columns(monkeypatch):
+    class Finder:
+        def annotate(self, sent):
+            fields = {
+                i: {"Kind": w.text.upper(), "slot": "overwritten"}
+                for i, w in enumerate(sent.words)
+            }
+            return [], fields
+
+    monkeypatch.setattr(tagger, "spans_finder", lambda *a: Finder())
+    out, _ = run({"upos": ["ADJ"]}, {})
+    assert len(out) and list(out["Kind"]) == [w.upper() for w in out["slot"]]

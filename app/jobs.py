@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from app import cancel
+from app import cancel, device
 
 TIMEOUT_S = int(os.environ.get("JOB_TIMEOUT", "3600"))
 MEMORY_MB = int(os.environ.get("JOB_MEMORY_MB", "6144"))
@@ -56,6 +56,10 @@ def child_env():
         [str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
     )
     return env
+
+
+def new_run_id():
+    return os.urandom(16).hex()
 
 
 def progress_file(run_id):
@@ -142,8 +146,19 @@ def friendly(exc):
 
 def _child():
     job = pickle.loads(sys.stdin.buffer.read())
-    mem = job["memory_mb"] * 2**20
-    resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+    kwargs = job["kwargs"]
+    cuda = False
+    if "device" in kwargs:
+        try:
+            kwargs["device"] = device.resolve(kwargs["device"])
+        except ValueError as exc:
+            sys.stdout.buffer.write(pickle.dumps({"error": str(exc)}))
+            return
+        cuda = kwargs["device"] == "cuda"
+    # CUDA reserves far more address space than it uses; RAM cap only on CPU.
+    if not cuda:
+        mem = job["memory_mb"] * 2**20
+        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
     resource.setrlimit(resource.RLIMIT_CPU, (job["cpu"], job["cpu"]))
     out = sys.stdout.buffer
     sys.stdout = sys.stderr
@@ -158,16 +173,16 @@ def _child():
     try:
         res = {
             "result": getattr(importlib.import_module(mod), name)(
-                **job["kwargs"], progress=progress
+                **kwargs, progress=progress
             )
         }
-    except (ValueError, KeyError, FileNotFoundError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, FileNotFoundError, OSError) as exc:
         res = {
             "error": f"{type(exc).__name__}: {exc}"
             if not isinstance(exc, ValueError)
             else str(exc)
         }
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         res = {"error": friendly(exc)}
     out.write(pickle.dumps(res))

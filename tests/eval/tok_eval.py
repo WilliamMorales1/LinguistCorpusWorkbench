@@ -14,8 +14,9 @@ ROOT = os.environ.get("ROOT", "")
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 sys.path.insert(0, ROOT + "/code")
 from app.model import TOKEN
-from app.tagger import model as m
 from app.tagger.dataset import clean_words, decode_rows, word_segments
+
+from app.tagger import model as m
 
 DATA = ROOT + "/src/data"
 WIN = 1  # paragraphs of context each side
@@ -159,4 +160,5 @@ for name in only:
     r.to_csv(ROOT + f"/out/{name.split()[0]}.csv", index=False)
     print(name, json.dumps(res), flush=True)
 
-json.dump(results, open(ROOT + f"/out/tok_eval_{len(only)}.json", "w"), indent=1)
+with open(ROOT + f"/out/tok_eval_{len(only)}.json", "w") as fh:
+    json.dump(results, fh, indent=1)

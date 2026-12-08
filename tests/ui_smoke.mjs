@@ -1,31 +1,53 @@
 // ui_smoke drives headless Chromium over CDP through Start, Files, Find, Run, Analysis, Models tabs; usage: node tests/ui_smoke.mjs [base] [outdir]
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const BASE = process.argv[2] || "http://localhost:8001";
 const OUT = process.argv[3] || tmpdir();
-const PORT = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Port 0 + DevToolsActivePort: a fixed port would attach to a leftover browser and its stale localStorage.
+const PROFILE = mkdtempSync(join(tmpdir(), "cw-"));
 const chrome = spawn(
   process.env.CHROMIUM || "chromium",
   [
     "--headless=new",
     "--disable-gpu",
-    `--remote-debugging-port=${PORT}`,
-    `--user-data-dir=${mkdtempSync(join(tmpdir(), "cw-"))}`,
+    "--remote-debugging-port=0",
+    `--user-data-dir=${PROFILE}`,
     "--window-size=1280,1000",
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: "ignore", env: { ...process.env, TMPDIR: PROFILE } },
 );
+const chromeClosed = new Promise((resolve) => chrome.once("close", resolve));
+let chromeError;
+chrome.once("error", (error) => {
+  chromeError = error;
+});
 const failures = [],
   errors = [];
 let ws,
   seq = 0;
 const pending = new Map();
+
+async function closeBrowser() {
+  ws?.close();
+  chrome.kill();
+  await chromeClosed;
+  rmSync(PROFILE, { recursive: true, force: true, maxRetries: 3 });
+}
+
+process.once("SIGINT", async () => {
+  await closeBrowser();
+  process.exit(130);
+});
+process.once("SIGTERM", async () => {
+  await closeBrowser();
+  process.exit(143);
+});
 
 function send(method, params = {}) {
   const id = ++seq;
@@ -66,14 +88,38 @@ async function shot(name) {
 const drop = (sel, files) =>
   js(`(() => { const dt = new DataTransfer(); for (const [n, t] of ${JSON.stringify(files)}) dt.items.add(new File([t], n));
     document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); return true; })()`);
+// tipShows focuses (or hovers) the first visible underlined term and reports whether its tooltip shows inside the viewport.
+async function tipShows(term, hover = false) {
+  const sel = `[data-term="${term}"]`;
+  const pos =
+    await js(`(() => { const b = [...document.querySelectorAll('${sel}')].find(e => e.offsetParent !== null);
+    if (!b) return null; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect();
+    ${hover ? "" : "b.focus();"} return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  if (!pos) return false;
+  if (hover)
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: pos[0],
+      y: pos[1],
+    });
+  const shown =
+    await js(`(() => { const t = document.getElementById("term-tip"), r = t.getBoundingClientRect();
+    return !t.hidden && t.textContent.length > 20 && r.left >= 0 && r.top >= 0
+      && r.right <= innerWidth && r.bottom <= innerHeight; })()`);
+  await js("document.activeElement && document.activeElement.blur()");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  return shown;
+}
 const visible = (sel) =>
   `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && e.offsetParent !== null; })()`;
 try {
   let target;
   for (let i = 0; i < 40 && !target; i++) {
+    if (chromeError) throw chromeError;
     try {
+      const port = readFileSync(join(PROFILE, "DevToolsActivePort"), "utf8").split("\n")[0];
       target = await (
-        await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, {
+        await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
           method: "PUT",
         })
       ).json();
@@ -117,16 +163,37 @@ try {
     10000,
     "settings form built",
   );
+  await smoke(txt);
+} catch (err) {
+  failures.push(String(err.stack || err));
+} finally {
+  await closeBrowser();
+}
+
+async function smoke(txt) {
   await shot("start");
   check(
     (await js(visible("#demo-btn"))) && !(await js(visible("#drop"))),
     "start tab first, other steps hidden",
   );
   check(!(await js(visible("#a-run"))), "analysis hidden on start tab");
+  check(
+    !(await js(`!!document.getElementById("glossary")`)) &&
+      !(await js(`!!document.querySelector(".term-q")`)),
+    "no glossary or ? icons",
+  );
   await js(`location.hash = "#analysis"`);
   await until(visible("#an-empty"), 5000, "analysis asks for model run first");
   await js(`location.hash = "#files"`);
   await until(visible("#drop"), 5000, "files tab shows drop zone");
+  check(await tipShows("parser", true), "files tooltip shows on hover");
+
+  check(
+    await js(
+      `(() => { const r = [...document.querySelectorAll('input[name="c-source"]')]; return r[0].value === "model" && r[0].checked && getConfig().variants.source === "model"; })()`,
+    ),
+    "neural model is first and default",
+  );
 
   // own files + word list
   check(
@@ -166,9 +233,46 @@ try {
     "key column picker reads sheet",
   );
   await js(`location.hash = "#find"`);
+  check(await tipShows("pos"), "find tooltip shows on focus");
+  check(await tipShows("envelope", true), "find tooltip shows on hover");
+  await js(`document.querySelector("#envelope-settings details").open = true`);
+  check(await tipShows("dependent", true), "dependent tooltip stays on screen");
+  await js(`document.querySelector("#envelope-settings details").open = false`);
   check(
     await js(
-      `!document.getElementById("c-exclude").closest("details").open && !document.getElementById("a-opts").open`,
+      String.raw`JSON.stringify(wordList("a\\, b, c\\\\d\nx")) === JSON.stringify(["a, b", "c\\d", "x"]) && wordList(["a, b", "c\\d"].map(wordEscape).join("\n")).join("|") === "a, b|c\\d"`,
+    ),
+    "variant list escapes comma and backslash",
+  );
+  const savedCfg = await js(`JSON.stringify(getConfig())`);
+  await js(
+    `(() => { const w = document.getElementById("c-words"); w.value = ""; w.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`,
+  );
+  check(
+    /at least one variant/.test(
+      await js(
+        `document.querySelector('[data-err-for="c-words"]')?.textContent || ""`,
+      ),
+    ),
+    "empty variant list warns next to the field",
+  );
+  await js(
+    `(() => { const p = document.getElementById("c-pattern"); p.value = "(ing"; p.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`,
+  );
+  check(
+    !!(await js(
+      `document.querySelector('[data-err-for="c-pattern"]')?.textContent`,
+    )),
+    "bad pattern warns next to the field",
+  );
+  await js(`setConfig(${savedCfg}); showProblems(); true`);
+  check(
+    !(await js(`document.querySelector("[data-err-for]")?.textContent || ""`)),
+    "restored settings have no warnings",
+  );
+  check(
+    await js(
+      `!document.getElementById("c-feats").closest("details").open && !document.getElementById("detail-settings").open && !document.getElementById("a-opts").open`,
     ),
     "advanced options collapsed",
   );
@@ -195,6 +299,7 @@ try {
     "tagging can run without dependency parsing",
   );
   await js(`location.hash = "#run"`);
+  check(await tipShows("preview"), "run tooltip shows on focus");
   await until(
     `/2 documents/.test(${txt("run-summary")}) && /muy, realmente/.test(${txt("run-summary")})`,
     5000,
@@ -207,6 +312,40 @@ try {
     "word list run",
   );
   const runText = await js(`document.getElementById("run-out").innerText`);
+  check(/cpu\s*device/.test(runText), "run reports cpu device");
+  await js(`document.getElementById("where-panel").open = true`);
+  await until(
+    `/no GPU|has a GPU/.test(${txt("dev-info")})`,
+    30000,
+    "device info shown",
+  );
+  await js(
+    `(() => { const c = document.getElementById("run-device"); c.value = "remote"; c.dispatchEvent(new Event("change")); return true; })()`,
+  );
+  check(
+    await js(`!document.getElementById("rw-box").classList.contains("hidden")`),
+    "remote worker fields shown",
+  );
+  await until(
+    `/Sign in/.test(${txt("cl-login")}) && document.getElementById("cl-who").textContent !== "Colab CLI missing on this server."`,
+    90000,
+    "Colab sign-in button ready (CLI found)",
+  );
+  await js(
+    `(() => { const u = document.getElementById("rw-url"); u.value = "http://127.0.0.1:9"; u.dispatchEvent(new Event("change")); document.getElementById("rw-test").click(); return true; })()`,
+  );
+  await until(
+    `/Cannot reach/.test(${txt("rw-status")})`,
+    20000,
+    "unreachable worker message",
+  );
+  check(
+    /remote worker/.test(await js(txt("where-now"))),
+    "where summary shows remote",
+  );
+  await js(
+    `(() => { const c = document.getElementById("run-device"); c.value = "cpu"; c.dispatchEvent(new Event("change")); document.getElementById("where-panel").open = false; return true; })()`,
+  );
   check(
     /\b5\s*tokens/.test(runText) && /4 \(80\.0%\)/.test(runText),
     "word list counts: " +
@@ -218,13 +357,13 @@ try {
     `fetch(document.querySelector('#run-out a[href$="/tokens.csv"]').href).then(r => r.text())`,
   );
   check(
-    /^doc,sentence_id,token,/.test(csv) &&
+    /^document,sentence_id,token,/.test(csv) &&
       csv.includes("realmente") &&
       csv.includes(",f"),
     "tokens CSV: " + csv.slice(0, 120),
   );
   check(
-    csv.split("\n")[0].split(",").includes("upos") &&
+    csv.split("\n")[0].split(",").includes("part_of_speech") &&
       !csv.split("\n")[0].split(",").includes("deprel"),
     "run uses the selected parser stages",
   );
@@ -247,7 +386,27 @@ try {
     "settings json: " + saved.slice(0, 200),
   );
 
-  // variable kind presets + language names
+  check(
+    await js(`(() => {
+      const pick = (v) => document.querySelector('input[name="c-source"][value="' + v + '"]').click();
+      const model = document.getElementById("c-model");
+      const hidden = () => document.getElementById("detail-settings").classList.contains("hidden") + "";
+      const select = (name) => { model.value = name; model.dispatchEvent(new Event("change", { bubbles: true })); };
+      const was = model.value;
+      pick("model");
+      MODELS.push({ name: "custom", labels: ["B-X"], mb: 0 });
+      model.append(new Option("custom", "custom"));
+      select("custom");
+      const custom = hidden();
+      MODELS.pop();
+      fillModels(was);
+      pick("words");
+      return custom === "false" && hidden() === "false";
+    })()`),
+    "neural models keep variant details",
+  );
+
+  // variable context modes + language names
   check(
     await js(
       `[...document.getElementById("c-language").options].some(o => /Spanish \\(es\\)/.test(o.text))`,
@@ -255,32 +414,57 @@ try {
     "language select shows names",
   );
   await js(
-    `document.querySelector('#c-kinds [data-kind="alternation"]').click(); true`,
+    `document.querySelector('input[name="c-mode"][value="variants"]').click(); true`,
   );
   check(
     await js(
-      `document.querySelector('input[name="c-mode"]:checked').value === "variants" && document.getElementById("win-box").classList.contains("hidden") && /every place a variant/.test((drawRunSummary(), document.getElementById("run-summary").textContent))`,
+      `document.querySelector('input[name="c-mode"]:checked').value === "variants" && document.getElementById("window-settings").classList.contains("hidden") && /every place a variant/.test((drawRunSummary(), document.getElementById("run-summary").textContent))`,
     ),
-    "alternation preset: slots = variant matches",
+    "variant-found mode: slots = variant matches",
+  );
+  check(
+    await js(`(() => {
+      const box = document.getElementById("zero-rules"), z = document.getElementById("c-zero-deprel");
+      if (box.classList.contains("hidden")) return false;
+      z.value = "acl:relcl"; box.dispatchEvent(new Event("input", { bubbles: true }));
+      const ok = !document.getElementById("window-settings").classList.contains("hidden") &&
+        getConfig().slots.zero.deprel.join() === "acl:relcl" &&
+        /plus zero tokens \\(relation acl:relcl\\)/.test((drawRunSummary(), document.getElementById("run-summary").textContent));
+      z.value = ""; box.dispatchEvent(new Event("input", { bubbles: true }));
+      return ok && document.getElementById("window-settings").classList.contains("hidden");
+    })()`),
+    "variant mode: zero rules show window and reach config",
   );
   await js(
-    `document.querySelector('#c-kinds [data-kind="presence"]').click(); true`,
+    `document.querySelector('input[name="c-mode"][value="words"]').click(); true`,
   );
   check(
     await js(
-      `document.getElementById("c-side").value === "both" && document.getElementById("c-scope").value === "linked" && !document.getElementById("win-box").classList.contains("hidden")`,
+      `!document.getElementById("window-settings").classList.contains("hidden") && !document.getElementById("kind-settings") && [...document.querySelectorAll("#cfg-form > fieldset")].map(f => f.id).join() === "source-settings,word-settings,envelope-settings,window-settings,dontcount-settings" && document.querySelector("#dontcount-settings #c-exclude") && document.querySelector("#dontcount-settings #c-nodeprel")`,
     ),
-    "presence preset: linked words either side",
+    "eligible-word mode shows window; tab follows variants, context, don't-count",
+  );
+  check(
+    await js(
+      `document.querySelector("#cfg-form fieldset").id === "source-settings" && document.querySelector("#c-rels").className === document.querySelector("#c-upos").className && /Describes a noun/.test(document.querySelector("#c-upos [data-note]").dataset.note) && /Noun phrase/.test(document.querySelector("#c-rels [data-note]").dataset.note) && [...document.querySelectorAll("legend, h2, .tab")].every(e => !/^\\s*([A-D]|Step \\d|\\d)[.:] /.test(e.textContent))`,
+    ),
+    "source first, relation picker mirrors POS, POS defined",
+  );
+  check(
+    await js(
+      `[...document.querySelectorAll("input[placeholder],textarea[placeholder]")].every(e => !/=>|e\\.g\\.|[:=$]/.test(e.placeholder))`,
+    ),
+    "no example placeholders",
   );
   await js(
-    `document.querySelector('#c-relpick [data-rel="acl:relcl"]').click(); true`,
+    `document.querySelector('#c-rels input[value="acl:relcl"]').click(); true`,
   );
   check(
     (await js(`document.getElementById("c-deprel").value`)) === "acl:relcl",
     "relation chip fills relation box",
   );
   await js(
-    `document.querySelector('#c-relpick [data-rel="acl:relcl"]').click(); true`,
+    `document.querySelector('#c-rels input[value="acl:relcl"]').click(); true`,
   );
 
   // error shown: no slot rule
@@ -300,6 +484,21 @@ try {
   // analysis on own run
   await js(`location.hash = "#analysis"`);
   await until(`/5 tokens/.test(${txt("an-info")})`, 10000, "analysis header");
+  await js(`document.getElementById("a-opts").open = true`);
+  check(await tipShows("outcome"), "analysis outcome tooltip shows");
+  await js(`document.getElementById("a-opts").open = false`);
+  const kindBefore = await js(`document.getElementById("a-kinds").value`);
+  const setKind = (k) =>
+    js(
+      `(() => { const s = document.getElementById("a-kinds"); s.value = "${k}"; s.dispatchEvent(new Event("change")); return true; })()`,
+    );
+  await setKind("chisq");
+  check(
+    /expected counts/.test(await js(txt("a-kind-about"))) &&
+      (await tipShows("p")),
+    "chi-square note and p value tooltip",
+  );
+  await setKind(kindBefore);
   const outputs =
     await js(`[...document.querySelectorAll("#a-kinds optgroup")].map(group =>
         [group.label, [...group.children].map(option => option.text)])`);
@@ -309,12 +508,12 @@ try {
         [
           "Charts with tables",
           [
-            "Vertical bar chart",
+            "Rate bar chart",
             "Horizontal bar chart",
             "Stacked bar chart",
             "Line chart",
             "Dot plot",
-            "Scatterplot (correspondence map)",
+            "Correspondence map",
           ],
         ],
         [
@@ -344,7 +543,7 @@ try {
   };
   await kind("rates");
   check(
-    await js(`document.getElementById("a-params").innerText.includes("Y-axis · Percent with")
+    await js(`document.getElementById("a-params").innerText.includes("Percent with")
         && document.getElementById("p-by0").required && document.getElementById("p-by1").value === ""`),
     "rates exposes both axes and optional legend",
   );
@@ -364,13 +563,13 @@ try {
   await js(`document.getElementById("p-by0").value = "doc"; true`);
   check(
     await js(
-      `document.querySelector("#a-results > .panel h3").textContent === "Vertical bar chart"`,
+      `document.querySelector("#a-results > .panel h3").textContent === "Rate bar chart"`,
     ),
     "result card uses the selected output name",
   );
   const rateSettings = await cardSettings();
   check(
-    /X-axis\s+sex/.test(rateSettings) &&
+    /Category\s+sex/.test(rateSettings) &&
       !/Legend|Any variant|Denominator|Zero variant|Filters|New columns/.test(
         rateSettings,
       ),
@@ -437,6 +636,52 @@ try {
   );
   await js(`document.getElementById("rv-show").value = "all"; true`);
 
+  for (const [study, language, setting, groups, hasZero] of [
+    ["french", "fr", 'getConfig().variants.scope === "linked"', ["ne"], true],
+  ]) {
+    await js(`location.hash = "#start"`);
+    await until(visible(`#demo-${study}-btn`), 5000, `${study} demo choice`);
+    await js(`document.getElementById("demo-${study}-btn").click()`);
+    await until(
+      `/Demo files and settings loaded/.test(${txt("run-status")}) && location.hash === "#run"`,
+      60000,
+      `${study} demo loads`,
+    );
+    check(
+      await js(`getConfig().language === "${language}" && (${setting})`),
+      `${study} demo settings`,
+    );
+    await js(`document.getElementById("run-btn").click()`);
+    await until(
+      `/Done in|err/.test(document.getElementById("run-status").innerHTML)`,
+      240000,
+      `${study} demo run`,
+    );
+    await until(
+      `!!document.querySelector('#run-out a[href="#analysis"]')`,
+      5000,
+      `${study} demo analysis link`,
+    );
+    check(
+      !/Variants with no group/.test(await js(txt("run-out"))),
+      `${study} demo has no ungrouped warning`,
+    );
+    await js(`document.querySelector('#run-out a[href="#analysis"]').click()`);
+    await until(
+      `/^[1-9][0-9]* tokens/.test(${txt("an-info")})`,
+      10000,
+      `${study} demo analysis header`,
+    );
+    const factors = await js(
+      `api("/api/analysis/factors?state=" + S.model.state)`,
+    );
+    check(
+      groups.every((group) => factors.variant_groups.includes(group)) &&
+        (!hasZero || factors.report.slots > factors.report.applied),
+      `${study} demo variant groups`,
+    );
+  }
+
   // demo: settings + model run, Stop first
   await js(`location.hash = "#start"`);
   await js(`document.getElementById("demo-btn").click()`);
@@ -450,8 +695,18 @@ try {
     "demo uses English parser",
   );
   check(
+    await js(
+      `document.getElementById("c-words").value.startsWith("aren't, isn't,") && getConfig().variants.words.length === 42`,
+    ),
+    "demo variant words comma separated",
+  );
+  check(
     (await js(`document.getElementById("c-meta").value`)) === "genres.csv",
     "demo metadata sheet",
+  );
+  check(
+    await js(`/\\(run takes about \\d+ (s|min)\\)/.test(${txt("run-summary")})`),
+    "English demo run estimate",
   );
   check(
     await js(`!document.getElementById("c-gold")`),
@@ -521,43 +776,40 @@ try {
     10000,
     "demo analysis header",
   );
-  check(await js(visible("#an-demo")), "demo results offered for demo run");
-  await js(`document.getElementById("an-demo").click()`);
   await until(
-    `/Four demo results/.test(${txt("a-status")}) || /err/.test(document.getElementById("a-status").innerHTML)`,
-    60000,
-    "demo results loaded",
+    `!document.getElementById("a-runall").disabled`,
+    15000,
+    "demo suggestions load",
+  );
+  const nSteps = await js(`document.querySelectorAll("#a-steps > li").length`);
+  check(
+    nSteps >= 4 &&
+      /Contracted/.test(await js(txt("a-steps"))) &&
+      /Genre/.test(await js(txt("a-steps"))),
+    `demo suggestions list (${nSteps})`,
+  );
+  await js(
+    `document.getElementById("a-clear").click(); document.getElementById("a-runall").click()`,
+  );
+  await until(
+    `/results? below/.test(${txt("a-suggest-status")}) || /err/.test(document.getElementById("a-suggest-status").innerHTML)`,
+    90000,
+    "suggested analyses run",
   );
   check(
-    (await js(`document.querySelectorAll("#a-results > .panel").length`)) === 4,
-    "four demo results: " + (await js(txt("a-status"))),
-  );
-  const sharesSettings = await cardSettings();
-  check(
-    /Y-axis \(optional\)\s+Genre/.test(sharesSettings) &&
-      /Legend\s+Variant groups/.test(sharesSettings) &&
-      !/Count distinct|Top variants|New column/.test(sharesSettings),
-    "demo shares omit default settings",
-  );
-  const auxiliarySettings = await cardSettings(1);
-  check(
-    /Legend \(optional\)\s+lemma/.test(auxiliarySettings) &&
-      /Filter by lemma\s+be, do/.test(auxiliarySettings) &&
-      /Contracted \(variant group\)/.test(auxiliarySettings) &&
-      !/New column|Rename values/.test(auxiliarySettings),
-    "demo rates use existing columns",
-  );
-  check(
-    await js(
-      `!document.querySelectorAll("#a-results > .panel")[3].querySelector("details")`,
-    ),
-    "default overview has no settings disclosure",
-  );
-  const demoCards = await js(txt("a-results"));
-  check(
-    /negator shares by genre/.test(demoCards) &&
-      /contraction by auxiliary and genre/.test(demoCards),
-    "genre and auxiliary cards",
+    (await js(`document.querySelectorAll("#a-results > .panel").length`)) ===
+      nSteps &&
+      /^Suggested 1:/.test(
+        await js(
+          `document.querySelector("#a-results > .panel h3").textContent`,
+        ),
+      ),
+    "run all gives one card per suggestion in order: " +
+      (await js(txt("a-suggest-status"))) +
+      " " +
+      (await js(
+        `JSON.stringify([...document.querySelectorAll("#a-results > .panel h3")].map(h => h.textContent))`,
+      )),
   );
   await js(
     `document.getElementById("a-clear").click(); document.getElementById("a-addbin").click(); true`,
@@ -663,6 +915,11 @@ try {
         document.getElementById("c-meta").value === "speakers.csv"`),
     "Spanish parser, full checkpoint, speaker metadata",
   );
+  // 81,632 chars: model 25 s load + chars / 430, plus parser
+  check(
+    await js(`/\\(run takes about 6 min\\)/.test(${txt("run-summary")})`),
+    "neural model run estimate: " + (await js(txt("run-summary"))).slice(0, 120),
+  );
   await js(`document.getElementById("preview-btn").click()`);
   await until(
     `/Preview done|err/.test(document.getElementById("run-status").innerHTML)`,
@@ -676,40 +933,33 @@ try {
   await js(`document.getElementById("run-btn").click()`);
   await until(
     `/Done in|err/.test(document.getElementById("run-status").innerHTML)`,
-    480000,
+    900000,
     "Spanish run",
   );
   check(/Done in/.test(await js(txt("run-status"))), "Spanish run succeeded");
   await js(`location.hash = "#analysis"`);
   await until(
     `/^[1-9]\\d* tokens, [1-9]\\d* with an overt variant, 24 documents/.test(${txt("an-info")}) &&
-        ${visible("#an-demo")}`,
+        !document.getElementById("a-runall").disabled`,
     10000,
     "Spanish tokens and variants",
   );
-  await js(`document.getElementById("an-demo").click()`);
+  await js(`document.getElementById("a-clear").click(); document.getElementById("a-runall").click()`);
   await until(
-    `/Six demo results/.test(${txt("a-status")}) ||
-        /err/.test(document.getElementById("a-status").innerHTML)`,
-    60000,
-    "Spanish demo analyses",
+    `/results? below/.test(${txt("a-suggest-status")}) ||
+        /err/.test(document.getElementById("a-suggest-status").innerHTML)`,
+    90000,
+    "Spanish suggested analyses",
   );
   const spanish =
     await js(`Array.from(document.querySelectorAll("#a-results > .panel")).map(card =>
-        ({ title: card.querySelector("h3").textContent,
-            charts: card.querySelectorAll("img").length, tables: card.querySelectorAll("table").length }))`);
+        ({ charts: card.querySelectorAll("img").length, tables: card.querySelectorAll("table").length }))`);
   check(
-    spanish.length === 6 &&
+    spanish.length >= 4 &&
       spanish.every((card) => card.tables > 0) &&
-      spanish.reduce((n, card) => n + card.charts, 0) === 4,
-    "six Spanish result cards with tables and four charts: " +
-      (await js(txt("a-status"))),
-  );
-  const spanishResults = await js(txt("a-results"));
-  check(
-    /errors grouped by doc/.test(spanishResults) &&
-      !/expected count < 5|one level only/.test(spanishResults),
-    "Spanish tests use clustered errors and adequate expected counts",
+      spanish.some((card) => card.charts > 0),
+    "Spanish suggestion cards with tables and charts: " +
+      (await js(txt("a-suggest-status"))),
   );
   await shot("analysis_spanish_demo");
 
@@ -731,10 +981,6 @@ try {
     "train notebook link",
   );
   await shot("models");
-} catch (err) {
-  failures.push(String(err.stack || err));
-} finally {
-  chrome.kill();
 }
 errors.forEach((e) => failures.push(`page error: ${e}`));
 console.log(

@@ -1,0 +1,7 @@
+Paris Stories, Universal Dependencies French-ParisStories, development and test splits.
+Corpus by Sorbonne Nouvelle linguistics students and the Paris Stories team.
+Contributors include Kim Gerdes, Sylvain Kahane, Menel Mahamdi, and Bruno Guillaume.
+Source: https://github.com/UniversalDependencies/UD_French-ParisStories
+License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+Adaptation: plain text extracted from the treebank and grouped by recording.
+The metadata sheet gives recording IDs and years from the document names.

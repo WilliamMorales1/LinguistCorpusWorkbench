@@ -61,8 +61,9 @@ def int_span(toks, k, intens):
     return None
 
 
-def main(src=SRC, out=Path(__file__).with_name("int_gold.jsonl")):
-    rows = list(csv.DictReader(open(src, encoding="utf-8"), delimiter="\t"))
+def main(src=SRC, out=Path(__file__).with_name("int_gold.jsonl")):  # noqa: B008
+    with open(src, encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
     ex, miss = {}, []
     for r in rows:
         phr = r["Phr"].strip()

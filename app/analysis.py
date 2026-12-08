@@ -3,6 +3,7 @@
 import base64
 import io
 import math
+from textwrap import fill
 
 import matplotlib
 import numpy as np
@@ -10,9 +11,24 @@ import pandas as pd
 from matplotlib.figure import Figure
 from scipy.stats import chi2, chi2_contingency
 
+from app import colnames
+
 ANY = "__any__"
+# params key where drop_missing records counts per column for the note
+MISSING = "_missing"
 TABLE_ROWS = 500
 SKIP = {"sentence", "text", "file", "sentence_id", "slot_at"}
+# stored names -> the words the UI uses for the same things
+VIEW = {"doc": "document", "slot": "token"}
+
+
+def view(slots):
+    """view renames stored columns to UI terms, leaving a name alone if a metadata column already uses it."""
+    return slots.rename(
+        columns={k: v for k, v in VIEW.items() if v not in slots.columns}
+    )
+
+
 PALETTE = [
     "#4C72B0",
     "#DD8452",
@@ -29,7 +45,8 @@ MARKERS = ["o", "s", "^", "p", "D"]
 LINESTYLES = ["solid", "dashed", "dotted", "dashdot"]
 GRID = {"color": "gray", "linewidth": 0.4, "linestyle": "--"}
 STYLE = {
-    "font.family": "serif",
+    # Explicit list: matplotlib's per-glyph fallback skips generic "serif". Noto CJK JP has Han and kana.
+    "font.family": ["DejaVu Serif", "Noto Serif CJK JP"],
     "font.size": 13,
     "axes.spines.top": False,
     "axes.spines.right": False,
@@ -126,19 +143,69 @@ def pct_label(v):
 # ---- shared preparation ----
 
 
+ABOUT = {
+    "speaker": "Who said the token, from speaker names in the text.",
+    "document": "Document the token comes from.",
+    "variant_group": "Group the variant belongs to, from your variant groups.",
+    "part_of_speech": "Part of speech of the token, such as ADJ or VERB.",
+    "lemma": "Dictionary form of the token.",
+    "relation": "Grammatical role of the token in its sentence, such as subject or modifier.",
+    "negated": "Whether the token or one of its dependents is negative.",
+    "subject": "Subject of the token: the pronoun itself, or the part of speech of a full noun subject.",
+    "has_copula": "Whether the token has a linking verb such as be.",
+    "head_lemma": "Dictionary form of the word the token depends on.",
+    "head_part_of_speech": "Part of speech of the word the token depends on.",
+    "word_before": "Word right before the token.",
+    "word_after": "Word right after the token.",
+    "token": "Token as written in the text.",
+    "features": "Features of the token, such as tense, number, or person.",
+    "head_features": "Features of the word the token depends on.",
+}
+# metadata and model columns (unknown here) sort first: they are usually the study's factors
+ORDER = list(ABOUT)
+
+
+def missing(s):
+    """missing marks empty cells: NaN/None or blank text, such as Adjective type on adverb tokens."""
+    return s.isna() | s.astype(str).str.strip().eq("")
+
+
+def drop_missing(df, cols, p):
+    """drop_missing removes rows with no value in cols and records the counts in p for run's note."""
+    seen = p.setdefault(MISSING, {})
+    for c in dict.fromkeys(c for c in cols if c):
+        gone = missing(df[c])
+        if gone.any():
+            seen[c] = max(seen.get(c, 0), int(gone.sum()))
+            df = df[~gone]
+    return df
+
+
+def missing_note(seen):
+    """missing_note explains which tokens were left out because a column had no value for them."""
+    parts = [f"{n} tokens with no {c}" for c, n in seen.items()]
+    return text(
+        "Left out on purpose: " + "; ".join(parts) + ". "
+        "A blank value would otherwise show up as its own group.",
+        "Missing values left out",
+    )
+
+
 def factors(slots, zero="zero"):
     """factors lists usable grouping columns with their number of values and whether they are numeric."""
     out = []
-    for c in slots.columns:
+    cols = sorted(slots.columns, key=lambda c: ORDER.index(c) + 1 if c in ORDER else 0)
+    for c in cols:
         if c in SKIP or c == "variant":
             continue
-        s = slots[c]
-        n = int(s.nunique(dropna=True))
+        s = slots[c][~missing(slots[c])]
+        n = int(s.nunique())
         numeric = bool(pd.api.types.is_numeric_dtype(s)) and n > 1
         if n >= 1:
             out.append(
                 {
                     "name": c,
+                    "about": ABOUT.get(c, ""),
                     "levels": n,
                     "numeric": numeric,
                     "values": [str(v) for v in s.dropna().value_counts().index[:50]]
@@ -162,15 +229,19 @@ def prepare(slots, p):
             if len(edges) < 2:
                 raise AnalysisError("bins need at least two cut points")
             labels = [f"{edges[i]:g}-{edges[i + 1]:g}" for i in range(len(edges) - 1)]
-            df[name] = pd.cut(
+            binned = pd.cut(
                 pd.to_numeric(df[col], errors="coerce"),
                 edges,
                 labels=labels,
                 include_lowest=True,
-            ).astype(str)
+            )
+            # outside the cut points stays missing, not the text "nan"
+            df[name] = binned.astype(object).where(binned.notna(), None)
         elif d.get("type") == "recode":
             m = {str(k): v for k, v in (d.get("map") or {}).items()}
-            df[name] = df[col].astype(str).map(lambda v: m.get(v, v))
+            df[name] = df[col].map(
+                lambda v, m=m: None if pd.isna(v) else m.get(str(v), str(v))
+            )
     for col, values in (p.get("filters") or {}).items():
         if values:
             if col not in df.columns:
@@ -214,36 +285,86 @@ def keys(df, cols):
     return df
 
 
-def bar_chart(ax, frame, ylabel):
-    multi = frame.ndim > 1 and frame.shape[1] > 1
-    frame.plot.bar(
-        ax=ax,
-        rot=0,
-        color=PALETTE[: max(1, frame.shape[1] if frame.ndim > 1 else 1)],
-        width=0.8,
-        edgecolor="white",
-        linewidth=0.5,
-        legend=multi,
+def rate_charts(frame, title, rate_label):
+    categories = frame.index.map(str)
+    horizontal = (
+        len(frame) > 6
+        or any(len(value) > 16 for value in categories)
+        or sum(map(len, categories)) > 50
     )
-    if not multi or frame.shape[0] * frame.shape[1] <= 16:
-        for bars in ax.containers:
-            ax.bar_label(
-                bars,
-                labels=[pct_label(b.get_height()) for b in bars],
-                padding=2,
-                fontsize=11,
+    multi = frame.ndim > 1 and frame.shape[1] > 1
+    series_count = frame.shape[1] if frame.ndim > 1 else 1
+    maximum = float(frame.max().max() if frame.ndim > 1 else frame.max())
+    rows_per_chart = 20 if horizontal else len(frame)
+    for start in range(0, len(frame), rows_per_chart):
+        part = frame.iloc[start : start + rows_per_chart]
+        labels = [
+            fill(value.replace("|", "| "), width=36)
+            for value in categories[start : start + len(part)]
+        ]
+        if horizontal:
+            row_height = len(part) * max(
+                len(label.splitlines()) or 1 for label in labels
             )
-    if multi:
-        ax.legend(title=frame.columns.name, loc="upper left", bbox_to_anchor=(1.01, 1))
-    ax.margins(y=0.12)
-    ax.yaxis.grid(True, **GRID)
-    ax.set_ylabel(ylabel)
-    ax.set_xlabel(frame.index.name or "")
-    labels = ax.get_xticklabels()
-    if any(len(label.get_text()) > 8 for label in labels) or len(frame) > 6:
-        for label in labels:
-            label.set_rotation(30)
-            label.set_ha("right")
+            height = max(
+                3.5, 1.6 + 0.4 * row_height, 1.6 + 0.21 * len(part) * series_count
+            )
+            fig, ax = new_fig(10, height)
+            plot = part.plot.barh
+        else:
+            fig, ax = new_fig()
+            plot = part.plot.bar
+        plot(
+            ax=ax,
+            rot=0,
+            color=PALETTE[:series_count],
+            width=0.8,
+            edgecolor="white",
+            linewidth=0.5,
+            legend=multi,
+        )
+        if not multi or (series_count <= 2 and len(part) * series_count <= 12):
+            for bars, values in zip(
+                ax.containers, part.to_numpy().reshape(len(part), series_count).T
+            ):
+                ax.bar_label(
+                    bars,
+                    labels=[pct_label(value) for value in values],
+                    padding=3,
+                    fontsize=10,
+                )
+        if multi:
+            handles, legend_labels = ax.get_legend_handles_labels()
+            ax.legend(
+                handles,
+                [fill(label.replace("|", "| "), width=22) for label in legend_labels],
+                title=fill(frame.columns.name or "", width=22),
+                loc="upper left",
+                bbox_to_anchor=(1.01, 1),
+            )
+        if horizontal:
+            ax.set_yticks(range(len(part)), labels)
+            ax.invert_yaxis()
+            ax.xaxis.grid(True, **GRID)
+            ax.set(
+                xlim=(0, max(1, maximum * 1.18)),
+                xlabel=rate_label,
+                ylabel=frame.index.name or "",
+            )
+        else:
+            ax.yaxis.grid(True, **GRID)
+            ax.set(
+                ylim=(0, max(1, maximum * 1.18)),
+                ylabel=rate_label,
+                xlabel=frame.index.name or "",
+            )
+        page_title = fill(title, width=66)
+        if len(frame) > rows_per_chart:
+            page_title += (
+                f"\nCategories {start + 1}–{start + len(part)} of {len(frame)}"
+            )
+        ax.set_title(page_title)
+        yield image(fig)
 
 
 # ---- analyses ----
@@ -256,11 +377,11 @@ def summary(slots, p):
     counts["share %"] = (100 * counts["slots"] / counts["slots"].sum()).round(1)
     applied = df[df["variant"] != zero]
     msg = (
-        f"{len(df)} tokens in {df['doc'].nunique()} documents. {int(df['applied'].sum())} with {outcome_name(p)} "
+        f"{len(df)} tokens in {df['document'].nunique()} documents. {int(df['applied'].sum())} with {outcome_name(p)} "
         f"({100 * df['applied'].mean():.1f}%). {applied['variant'].nunique()} distinct variants."
     )
     cols = pd.DataFrame(factors(df.drop(columns=["applied"]), zero))[
-        ["name", "levels", "numeric"]
+        ["name", "about", "levels", "numeric"]
     ].set_index("name")
     return [text(msg), table(counts, "Variants"), table(cols, "Columns (factors)")]
 
@@ -270,15 +391,19 @@ def rates(slots, p):
     by = need(df, p.get("by") or [])
     if not by:
         raise AnalysisError("choose at least one factor")
-    df = keys(df, by)
+    df = keys(drop_missing(df, by, p), by)
+    if df.empty:
+        raise AnalysisError("no tokens have values for the selected factors")
     g = df.groupby(by)["applied"].agg(slots="size", applied="sum")
     g["rate %"] = (100 * g["applied"] / g["slots"]).round(1)
     g["per 1,000"] = (1000 * g["applied"] / g["slots"]).round(1)
-    fig, ax = new_fig()
     chart = g["rate %"].unstack(by[1]) if len(by) > 1 else g["rate %"]
-    bar_chart(ax, chart, f"% of tokens with {outcome_name(p)}")
-    ax.set_title(f"Rate of {outcome_name(p)} by {' and '.join(by)}")
-    return [table(g, f"Rate of {outcome_name(p)} by {', '.join(by)}"), image(fig)]
+    outcome = outcome_name(p)
+    title = f"Rate of {outcome} by {' and '.join(by)}"
+    return [
+        table(g, f"Rate of {outcome} by {', '.join(by)}"),
+        *rate_charts(chart, title, f"% of tokens with {outcome}"),
+    ]
 
 
 def top_variants(df, zero, top):
@@ -293,14 +418,16 @@ def variants(slots, p):
     zero = p.get("zero") or "zero"
     df = prepare(slots, {**p, "outcome": ANY})
     by = need(df, [p.get("by")] if p.get("by") else [])
-    speaker = p.get("speaker") or "doc"
+    speaker = p.get("speaker") or "document"
     need(df, [speaker])
     top = int(p.get("top") or 7)
     column = p.get("form_column") or "variant"
     if column not in {"variant", "variant_group"}:
         raise AnalysisError("choose variants or variant groups for the legend")
     need(df, [column])
-    applied = keys(df.loc[df["variant"].ne(zero) & df[column].notna()].copy(), by)
+    applied = keys(
+        drop_missing(df.loc[df["variant"].ne(zero)], [column] + by, p).copy(), by
+    )
     if applied.empty:
         raise AnalysisError("no tokens with an overt variant")
     keep = applied[column].value_counts().head(top).index.tolist()
@@ -391,7 +518,7 @@ def chisq(slots, p):
     zero = p.get("zero") or "zero"
     rows, items = [], []
     for c in cols:
-        d = keys(df.copy(), [c])
+        d = keys(drop_missing(df, [c], p).copy(), [c])
         if whole:
             d = d[d["variant"] != zero]
             ct = pd.crosstab(d[c], d["variant"])
@@ -444,7 +571,11 @@ def logit(slots, p):
         raise AnalysisError("choose at least one factor")
     if df["applied"].nunique() < 2:
         raise AnalysisError("outcome has one value only; nothing to model")
-    df = keys(df.dropna(subset=cols).copy(), cols)
+    cluster = p.get("cluster") or ""
+    need(df, [cluster])
+    df = keys(drop_missing(df, cols + [cluster], p).copy(), cols)
+    if df["applied"].nunique() < 2:
+        raise AnalysisError("outcome has one value only; nothing to model")
     refs = {c: df[c].value_counts().index[0] for c in cols}
     parts = [
         pd.get_dummies(df[c], prefix=c, prefix_sep=": ").drop(columns=f"{c}: {refs[c]}")
@@ -454,10 +585,8 @@ def logit(slots, p):
     X = X.loc[:, X.std() > 0]
     X, dropped = independent(sm.add_constant(X, has_constant="add"))
     y = df["applied"].astype(float)
-    cluster = p.get("cluster") or ""
     groups = None
     if cluster:
-        need(df, [cluster])
         groups = pd.factorize(df[cluster].astype(str))[0]
         if len(set(groups)) < 2:
             raise AnalysisError(f"{cluster} has one value only; cannot group by it")
@@ -474,7 +603,7 @@ def logit(slots, p):
         )
         try:
             return sm.Logit(y, x).fit(disp=False, maxiter=200, **kw)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return sm.Logit(y, x).fit_regularized(disp=False, alpha=1e-6)
 
     try:
@@ -569,9 +698,9 @@ def independent(X):
 
 def speakers(slots, p):
     df = prepare(slots, p)
-    speaker = p.get("speaker") or "doc"
+    speaker = p.get("speaker") or "document"
     by = need(df, [speaker] + ([p.get("by")] if p.get("by") else []))[1:]
-    df = keys(df, [speaker] + by)
+    df = keys(drop_missing(df, [speaker] + by, p), [speaker] + by)
     minimum = int(p.get("min_slots") or 10)
     g = (
         df.groupby([speaker] + by)["applied"]
@@ -630,13 +759,13 @@ def trend(slots, p):
     if not x:
         raise AnalysisError("choose a numeric column (for example birth year or age)")
     df[x] = pd.to_numeric(df[x], errors="coerce")
-    df = df.dropna(subset=[x])
+    df = drop_missing(df, [x], p)
     if df.empty:
         raise AnalysisError(f"{x} has no numbers")
     width = float(p.get("width") or 10)
     df["bin"] = (np.floor(df[x] / width) * width).astype(int)
     by = need(df, [p.get("by")] if p.get("by") else [])
-    df = keys(df, by)
+    df = keys(drop_missing(df, by, p), by)
     g = df.groupby(["bin"] + by)["applied"].agg(slots="size", applied="sum")
     g["rate %"] = (100 * g["applied"] / g["slots"]).round(1)
     g = g.rename_axis([f"{x} (from)"] + by)
@@ -668,11 +797,13 @@ def trend(slots, p):
 def collocates(slots, p):
     zero = p.get("zero") or "zero"
     df = prepare(slots, p)
-    col = p.get("column") or ("lemma" if "lemma" in df else "slot")
+    col = p.get("column") or ("lemma" if "lemma" in df else "token")
     need(df, [col])
     top = int(p.get("top") or 10)
     minimum = int(p.get("min_slots") or 5)
-    df = keys(df, [col])
+    df = keys(drop_missing(df, [col], p), [col])
+    if df.empty:
+        raise AnalysisError(f"{col} has no values")
     keep, _ = top_variants(df, zero, int(p.get("variants") or 6))
     rows = []
     for v in keep:
@@ -701,7 +832,7 @@ def collocates(slots, p):
         return items + [text("No values have a rate above 0%.")]
     fig, ax = new_fig(8, 1.5 + 0.38 * len(many))
     bars = ax.barh(
-        [str(i) or "(blank)" for i in many.index],
+        [str(i) for i in many.index],
         many["rate %"],
         height=0.7,
         color=PALETTE[0],
@@ -728,7 +859,7 @@ def ca(slots, p):
     by = need(df, p.get("by") or [])
     if not by:
         raise AnalysisError("choose one or two factors for the rows")
-    df = keys(df[df["variant"] != zero].copy(), by)
+    df = keys(drop_missing(df[df["variant"] != zero], by, p).copy(), by)
     _, df["form"] = top_variants(df, zero, int(p.get("top") or 8))
     df["group"] = df[by].agg(" · ".join, axis=1)
     ct = pd.crosstab(df["group"], df["form"])
@@ -856,6 +987,185 @@ def spread_labels(points, iters=200):
     return [(float(a), float(b)) for a, b in out]
 
 
+# ---- recommended workflow ----
+
+NOT_FACTORS = {"document", "token", "lemma", "variant", "variant_group", "applied"}
+MAX_LEVELS = 12
+SPARSE = 10
+
+
+def nice_width(span):
+    raw = span / 5 or 1
+    mag = 10 ** math.floor(math.log10(raw))
+    return int(next(m * mag for m in (1, 2, 5, 10) if m * mag >= raw) or 1)
+
+
+def names(levels, most=4):
+    shown = ", ".join(str(v) or "(empty)" for v in levels[:most])
+    return shown + (f", and {len(levels) - most} more" if len(levels) > most else "")
+
+
+def screen(df, col):
+    """screen cross-tabulates applied by col and returns the chi-square p plus problem notes."""
+    d = df.loc[~missing(df[col]), [col, "applied"]]
+    d = d.assign(**{col: d[col].astype(str)})
+    g = d.groupby(col)["applied"].agg(n="size", hits="sum")
+    flags = []
+    knock = g[(g.n >= 5) & ((g.hits == 0) | (g.hits == g.n))].index.tolist()
+    if knock:
+        flags.append("knockout: " + names(knock))
+    sparse = g[g.n < SPARSE].index.tolist()
+    if sparse:
+        flags.append(f"under {SPARSE} tokens: " + names(sparse))
+    ct = pd.crosstab(d[col], d["applied"])
+    pv = None
+    if ct.shape[0] >= 2 and ct.shape[1] >= 2:
+        _, pv, _, exp = chi2_contingency(ct)
+        if (exp < 5).any():
+            flags.append("expected count < 5 in some cells")
+    # Every level all-or-nothing: the factor restates the outcome (n't vs not), so it explains nothing.
+    perfect = bool(((g.hits == 0) | (g.hits == g.n)).all())
+    return pv, knock, flags, perfect
+
+
+def trend_candidates(slots, zero="zero"):
+    """trend_candidates lists numeric factor columns with over 5 values, whose names decide trend suggestions."""
+    return [
+        f["name"] for f in factors(slots, zero)
+        if f["name"] not in NOT_FACTORS and f["numeric"] and f["levels"] > 5
+    ]  # fmt: skip
+
+
+def recommend(slots, zero="zero", time_cols=None):
+    """recommend orders standard variationist analyses for this token table: overall rate, variant shares, one-factor tests, regression, speakers, trend.
+
+    time_cols names the numeric columns that mean age, year, date, or period; None asks colnames now.
+    """
+    base = {"zero": zero, "outcome": ANY}
+    what = "an overt variant"
+    overt_n = int((slots["variant"] != zero).sum())
+    if overt_n == len(slots):
+        # No zero tokens: any-variant rate is 100%, so model the commonest group or variant instead.
+        col = (
+            "variant_group"
+            if "variant_group" in slots and slots["variant_group"].nunique() >= 2
+            else "variant"
+        )
+        target = str(slots[col].value_counts().index[0])
+        base |= {"outcome": target, "outcome_column": col}
+        what = f"{col.replace('_', ' ')} {target!r}"
+    df = prepare(slots, base)
+    n, hits = len(df), int(df["applied"].sum())
+    steps = [
+        {
+            "kind": "summary",
+            "params": {},
+            "title": "Overall rate",
+            "why": f"Start with N and rate: {hits} of {n} tokens ({100 * hits / max(n, 1):.1f}%) have {what}.",
+        }
+    ]
+    overt = df.loc[df["applied"] == 1, "variant"].nunique()
+    if overt >= 2:
+        steps.append(
+            {
+                "kind": "variants",
+                "params": {"form_column": "variant"},
+                "title": "Variant distribution",
+                "why": f"{overt} overt variants. See which ones carry the rate.",
+            }
+        )
+    info = {f["name"]: f for f in factors(slots, zero)}
+    cands, trends, skipped = [], [], []
+    if time_cols is None:
+        time_cols = colnames.time_like(trend_candidates(slots, zero)) or set()
+    for name, f in info.items():
+        if name in NOT_FACTORS or f["levels"] < 2:
+            continue
+        if f["numeric"] and f["levels"] > 5:
+            if name in time_cols:
+                trends.append(name)
+            else:
+                skipped.append(f"{name} (number; add ranges under New columns)")
+            continue
+        if f["levels"] > MAX_LEVELS:
+            skipped.append(f"{name} ({f['levels']} values; recode to fewer)")
+            continue
+        pv, knock, flags, perfect = screen(df, name)
+        if pv is None:
+            continue
+        if perfect:
+            skipped.append(
+                f"{name} (predicts the outcome exactly; likely part of the variant)"
+            )
+            continue
+        cands.append({"factor": name, "p": pv, "knockout": bool(knock), "flags": flags})
+    cands.sort(key=lambda c: c["p"])
+    if cands:
+        steps.append(
+            {
+                "kind": "chisq",
+                "params": {"factors": [c["factor"] for c in cands], "table": "applied"},
+                "title": "One factor at a time",
+                "why": "Cross-tab and chi-square for each factor with 2 to 12 values.",
+                "factors": cands,
+                "skipped": skipped,
+            }
+        )
+        best = cands[0]["factor"]
+        steps.append(
+            {
+                "kind": "rates",
+                "params": {"by": [best]},
+                "title": f"Rates by {best}",
+                "why": f"{best} has the smallest chi-square p ({fmt_p(cands[0]['p'])}).",
+            }
+        )
+    spk = next((c for c in slots.columns if c.lower() == "speaker"), "document")
+    n_spk = slots[spk].nunique() if spk in slots else 0
+    model = [c["factor"] for c in cands if c["p"] < 0.05 and not c["knockout"]][:6]
+    out = [c["factor"] for c in cands if c["knockout"]]
+    if model and 0 < hits < n:
+        cluster = spk if n_spk >= MIN_GROUPS else ""
+        why = "Factors with p < .05 tested together, each holding the others constant."
+        if out:
+            why += f" Left out for knockouts: {', '.join(out)}."
+        why += (
+            f" Clustered by {spk} ({n_spk} groups)."
+            if cluster
+            else f" No speaker clustering: {n_spk} {spk} groups (< {MIN_GROUPS})."
+        )
+        steps.append(
+            {
+                "kind": "logit",
+                "params": {"factors": model, "cluster": cluster},
+                "title": "Multivariate regression",
+                "why": why,
+            }
+        )
+    if n_spk >= 3:
+        steps.append(
+            {
+                "kind": "speakers",
+                "params": {"speaker": spk, "min_slots": 10},
+                "title": "Speaker spread",
+                "why": f"Check that a few of {n_spk} {spk} values do not drive the rate.",
+            }
+        )
+    for x in trends[:1]:
+        v = pd.to_numeric(slots[x], errors="coerce").dropna()
+        steps.append(
+            {
+                "kind": "trend",
+                "params": {"x": x, "width": nice_width(float(v.max() - v.min()))},
+                "title": f"Trend by {x}",
+                "why": f"{x} is numeric with {v.nunique()} values; rates by bin show change.",
+            }
+        )
+    for st in steps:
+        st["params"] = base | st["params"]
+    return steps
+
+
 KINDS = {
     "summary": summary,
     "rates": rates,
@@ -871,4 +1181,7 @@ KINDS = {
 
 def run(kind, slots, params):
     """run computes one analysis; unknown kinds raise KeyError."""
-    return KINDS[kind](slots, params or {})
+    p = dict(params or {})
+    items = KINDS[kind](slots, p)
+    seen = p.get(MISSING)
+    return [missing_note(seen)] + items if seen else items

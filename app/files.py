@@ -10,8 +10,10 @@ import pandas as pd
 from app.corpus import expand, ignored
 from app.plugins import discover
 from app.states import check_id
+from app.tagger import CONLLU
 
 MAX_BYTES = 1 << 30
+
 # tables and JSON are metadata or model training files, not documents
 NOT_DOCS = {"csv", "xlsx", "json"}
 
@@ -95,7 +97,7 @@ class Files:
                 continue
             try:
                 got = [x for x in r.read(rel, f.read_bytes(), {}) if x.text.strip()]
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 errors.append(f"{rel}: {type(exc).__name__}: {exc}")
                 continue
             if not got:
@@ -111,7 +113,10 @@ class Files:
                     if isinstance(v, (str, int, float))
                     and k not in ("doc", "file", "text")
                 }
-                rows.append({"doc": doc, "file": rel, "text": x.text, **meta})
+                row = {"doc": doc, "file": rel, "text": x.text, **meta}
+                if x.format == "conllu" and x.raw:
+                    row[CONLLU] = x.raw
+                rows.append(row)
         return pd.DataFrame(
             rows, columns=None if rows else ["doc", "file", "text"]
         ), errors

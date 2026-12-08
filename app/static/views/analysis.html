@@ -5,18 +5,30 @@
   </div>
   <div id="an-main" class="space-y-4 hidden">
     <div class="panel flex flex-wrap items-center gap-3">
-      <h2 class="text-[15px] font-semibold">Step 4: Analysis</h2>
+      <h2 class="text-[15px] font-semibold">Analysis</h2>
       <span id="an-info" class="text-xs muted"></span>
       <a id="an-csv" class="btn-2" download>Download tokens CSV</a>
-      <button id="an-demo" class="btn-2 hidden" type="button">
-        Show demo results
-      </button>
     </div>
+
+    <details id="a-suggest" class="panel space-y-2" open>
+      <summary class="text-sm font-semibold">Suggested analyses</summary>
+      <p class="hint">
+        Standard variationist order: overall rate, variants, one factor at a
+        time, regression, speakers.
+      </p>
+      <ol id="a-steps" class="space-y-2"></ol>
+      <div class="flex gap-3 items-center">
+        <button id="a-runall" class="btn-1" type="button" disabled>
+          Run all suggestions</button
+        ><span id="a-suggest-status" class="text-xs muted" role="status"></span>
+      </div>
+    </details>
 
     <div class="panel space-y-3">
       <label class="block">
         <span class="lbl">Chart or table</span>
         <select id="a-kinds"></select>
+        <span id="a-kind-about" class="hint block mt-1"></span>
       </label>
       <div id="a-params" class="flex flex-wrap gap-x-5 gap-y-2 items-end"></div>
       <details id="a-opts" class="panel">
@@ -30,23 +42,23 @@
             class="flex flex-wrap gap-x-5 gap-y-2 items-end"
           >
             <label id="a-outcome-field"
-              ><span id="a-outcome-label" class="lbl"></span
+              ><span class="lbl"><span id="a-outcome-label" data-term="outcome"></span></span
               ><select id="a-outcome"></select
             ></label>
             <label
-              ><span id="a-denom-label" class="lbl"></span
+              ><span class="lbl"><span id="a-denom-label" data-term="denominator"></span></span
               ><select id="a-denom"></select
             ></label>
           </div>
           <div>
-            <span class="lbl">Filters</span>
+            <span class="lbl"><span data-term="filter">Filters</span></span>
             <div id="a-filters" class="space-y-1"></div>
             <button id="a-addfilter" class="btn-2 mt-1" type="button">
               Add filter
             </button>
           </div>
           <div>
-            <span class="lbl">New columns</span>
+            <span class="lbl"><span data-term="derive">New columns</span></span>
             <div id="a-derive" class="space-y-1"></div>
             <div class="flex gap-2 mt-1">
               <button id="a-addbin" class="btn-2" type="button">

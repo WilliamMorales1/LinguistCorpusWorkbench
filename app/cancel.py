@@ -57,3 +57,24 @@ class child:
                 s.discard(self.proc)
                 if not s:
                     _procs.pop(self.rid, None)
+
+
+class RunIdMiddleware:
+    """RunIdMiddleware binds the X-Run-Id header to cancel.current for the whole request, threadpool work included."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        rid = (
+            dict(scope.get("headers") or []).get(b"x-run-id")
+            if scope["type"] == "http"
+            else None
+        )
+        if not rid:
+            return await self.inner(scope, receive, send)
+        token = current.set(rid.decode("latin-1")[:64])
+        try:
+            await self.inner(scope, receive, send)
+        finally:
+            current.reset(token)
