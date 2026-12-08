@@ -10,5 +10,5 @@ report/*.out
 report/*.snm
 report/*.toc
 /data/
-!README.md
 *.md
+!README.md
